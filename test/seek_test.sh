@@ -22,4 +22,4 @@ ffmpeg -loglevel error -i "$src" -ar 48000 -c:a flac "$base/at48k.flac"
 cc -O2 -std=gnu11 $(sdl2-config --cflags) test/seek_test.c src/decoder.c src/third.c src/m4a.c \
    third_party/faad2/libfaad/*.c third_party/alac/*.c -o build/seek_test $(sdl2-config --libs) -lm
 build/seek_test 44100 "$base"/*.mp3 "$base"/*.flac "$base"/*.wav "$base"/*.aiff "$base"/*.m4a
-rm -rf "$base"
+[ -n "${OD2_KEEP:-}" ] || rm -rf "$base"

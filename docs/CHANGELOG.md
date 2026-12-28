@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.3
 
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing
   long tracks without decoding them whole; nothing calls it yet. FAAD2 seeds

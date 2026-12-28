@@ -223,6 +223,7 @@ checks: host tempo-test
 	sh test/mixer_mode.sh
 	sh test/cache_long.sh
 	sh test/seek_test.sh
+	sh test/cue_level.sh
 
 .PHONY: tempo-test
 tempo-test: build/tempo_test

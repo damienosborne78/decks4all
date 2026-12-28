@@ -5,6 +5,9 @@
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing
   long tracks without decoding them whole; nothing calls it yet. FAAD2 seeds
   its PNS noise per access unit (THIRD_PARTY.md).
+- **Cue level** (Settings > CUE & HEADPHONES) in 1 % steps instead of 5;
+  held LEFT/RIGHT keeps going after 500 ms, one step every 100 ms
+  (`test/cue_level.sh`).
 
 ## 1.6.2
 

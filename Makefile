@@ -15,7 +15,7 @@
 #   make macos      run ON A MAC:     build/mac/decks4all.app + build/mac/decks4all-1.43-macOS-<arch>.zip
 #   make source     source archives   dist/decks4all-1.43-source.zip / .tar.gz, and the Mac build kit
 #                                     dist/decks4all-1.43-macOS.zip (source + "Build on Mac.command")
-#   make dist       port + linux + windows + source + switch
+#   make dist       port + linux + windows + source + switch + android
 #   make switch     Nintendo Switch homebrew .NRO (Docker + devkitPro)
 
 VERSION = 1.6.3
@@ -192,7 +192,7 @@ source:
 	git archive --prefix=$(NAME)/ -o dist/$(NAME)-source.zip refs/tags/$(VERSION)
 	git archive --prefix=$(NAME)-macOS/ -o dist/$(NAME)-macOS.zip refs/tags/$(VERSION)
 
-dist: port linux windows source switch
+dist: port linux windows source switch android
 
 clean:
 	rm -rf build dist

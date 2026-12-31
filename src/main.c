@@ -2213,11 +2213,12 @@ static void led_beat_flash(double now) {
         const double bar_ms = envi("OD2_LED_BARMS", 160);  /* flash width ms */
         for (int k = 0; k < 2; k++) {
             const Deck *d = &g_eng.deck[k];
-            if (!d->playing || !deck_has_grid(d)) continue;
+            if (!d->playing || !deck_has_grid(d)) { bar_have[k] = 0; last_bar[k] = -1; continue; }
             double ph = deck_beat_phase(d);
             if (ph < 0) { continue; }
             long bar = (long)floor(ph / 4.0);       /* 4 beats per bar (4/4) */
             if (!bar_have[k]) { bar_have[k] = 1; last_bar[k] = bar; continue; }
+            if (bar < last_bar[k] - 1) { bar_have[k] = 0; last_bar[k] = -1; continue; } /* track/jump/reverse: re-prime, never stall */
             if (bar > last_bar[k]) {                /* entered a new bar `bar` */
                 last_bar[k] = bar;
                 int m = -1;
@@ -2238,10 +2239,11 @@ static void led_beat_flash(double now) {
     double cross_at = -1;
     for (int k = 0; k < 2; k++) {
         const Deck *d = &g_eng.deck[k];
-        if (!d->playing || !deck_has_grid(d)) continue;
+        if (!d->playing || !deck_has_grid(d)) { have[k] = 0; last_beat[k] = -1; continue; }
         long b = (long)floor(deck_beat_phase(d));
-        if (b < 0) continue;
+        if (b < 0) { continue; }
         if (!have[k]) { have[k] = 1; last_beat[k] = b; continue; }
+        if (b < last_beat[k]) { have[k] = 0; last_beat[k] = -1; continue; } /* track/jump/reverse: re-prime */
         if (b > last_beat[k]) { last_beat[k] = b; if (now > cross_at) cross_at = now; }
     }
     if (cross_at > 0) {

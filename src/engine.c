@@ -709,6 +709,15 @@ static void jump_to(Deck *d, double pos);
 
 static void sync_update(Deck *d, Deck *lead) {
     if (d->follow) return;                                /* deck_follow() sets tempo and pll */
+    /* If only ONE deck is playing, that deck is the tempo reference: a synced
+     * deck must follow it and must never be dragged down by a stopped master
+     * that just had a new track loaded.  The designated master only governs
+     * when both decks are playing (or neither). */
+    if (!layout_single_deck()) {
+        Deck *a = &g_eng.deck[0], *b = &g_eng.deck[1];
+        if (a->playing != b->playing)
+            lead = a->playing ? a : b;
+    }
     d->pll = 1.0;
     d->phase_err = 0;
     if (!d->sync || d->reverse || d->slipping) return;

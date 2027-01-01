@@ -136,7 +136,7 @@ void midi_clock_send_tick(double now) {
  * hardware-verified RGB hues from the live capture: blue=3, green=4, cyan=5,
  * red=32, white=25, yellow=24, magenta=17, violet=35. */
 static const uint8_t HOT_LED[8] = {
-    3+64, 4+64, 32+64, 25+64, 24+64, 17+64, 35+64, 5+64
+    3+64, 5+64, 32+64, 16+64, 17+64, 37+64, 35+64, 19+64
 };
 #define HOT_EMPTY_LED 3                                  /* visible dim blue (ambient) */
 static uint32_t g_led_last[NACT];                        /* per-ACT cache (transport) */

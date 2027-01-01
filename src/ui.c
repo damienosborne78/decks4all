@@ -3486,16 +3486,25 @@ static void draw_credits(void) {
     draw_hints(SCREEN_H - 44);
 }
 
-static void draw_settings(void) {
-    if (g_ui.sub == 1) { draw_mapping(); return; }
-    if (g_ui.sub == 2) { draw_audio(); return; }
-    if (g_ui.sub == 4) { draw_gain(); return; }
-    if (g_ui.sub == 5) { draw_stems_page(); return; }
+/* Touch-friendly close button, top-right, same corner as the browser's X.
+ * Painted on every settings page; a tap lands in the y<42 header-handler in
+ * main.c which calls settings_press(B_B) (back one level, then close). */
+static void settings_close_button(void) {
+    col(DIM); for (int k = 0; k < 14; k++) { fill(SCREEN_W - 34 + k, 18 + k, 3, 2); fill(SCREEN_W - 34 + k, 31 - k, 3, 2); }
+}
+
+/* Return true when a sub-page drew already (those start with backdrop(), which
+ * would erase an X painted beforehand) and false for the main page. */
+static int settings_sub_drew(void) {
+    if (g_ui.sub == 1) { draw_mapping(); return 1; }
+    if (g_ui.sub == 2) { draw_audio(); return 1; }
+    if (g_ui.sub == 4) { draw_gain(); return 1; }
+    if (g_ui.sub == 5) { draw_stems_page(); return 1; }
     if (g_ui.sub == 8) {
         const char *info[]={"Connect stereo line-level timecode to inputs 1 and 2. Turn direct monitoring off.",
           "Relative controls speed and direction. Absolute also follows needle position.",
           "Select START to enable capture. Changing any option stops decoding."};
-        draw_rows_page("DVS DECODER",DVS_ROWS,dvs_name,dvs_value,info,3); return;
+        draw_rows_page("DVS DECODER",DVS_ROWS,dvs_name,dvs_value,info,3); return 1;
     }
     if (g_ui.sub == 7) {
         const char *info[] = {
@@ -3504,12 +3513,18 @@ static void draw_settings(void) {
             "LIBRARY SHARING: the host owns the master. A client downloads a temporary track copy for CUE and grid preview; load the track, wait for CUE COPY, then press CUE B.",
             "CONNECTION: CONNECT starts the decks4all link. Peer status and Network drops show whether the link is usable."
         };
-        draw_rows_page("SYNC OVER WIFI",LINK_ROWS,link_name,link_value,info,4); return;
+        draw_rows_page("SYNC OVER WIFI",LINK_ROWS,link_name,link_value,info,4); return 1;
     }
-    if (g_ui.sub == 6) { draw_layout_page(); return; }
-    if (g_ui.sub == 3) { draw_credits(); return; }
+    if (g_ui.sub == 6) { draw_layout_page(); return 1; }
+    if (g_ui.sub == 3) { draw_credits(); return 1; }
+    return 0;
+}
+
+static void draw_settings(void) {
+    if (settings_sub_drew()) { settings_close_button(); return; }
     backdrop();
     surface(0, 0, SCREEN_W, 96);
+    settings_close_button();
     text(F_BOLD, SCREEN_W >= 900 ? 24 : 20, 14, 8, TEXT, "SETTINGS");
     text_r(F_SEMI, 13, SCREEN_W - 14, 12, DIM, "decks4all " OD2_VERSION);
     /* Browser-style category tabs. They stay on one compact strip on handhelds

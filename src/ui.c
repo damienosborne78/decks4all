@@ -1540,6 +1540,17 @@ static void draw_header(const Deck *d, int y0) {
 /* Whole-track overview strip (704 x 32 at x 8), cached in a texture.
  * Returns the track length it is scaled to, 0 if nothing to show. */
 static void draw_cue_regions(const CueBank *, double, int);
+static SDL_Rect ov_area[2];            /* whole-track overview strip hit regions */
+static double ov_len[2];
+int ui_overview_hit(int x, int y, double *len) {
+    SDL_Point p = {x,y};
+    for (int k = 0; k < 2; k++) {
+        if (SDL_PointInRect(&p, &ov_area[k])) { if (len) *len = ov_len[k]; return k; }
+    }
+    return -1;
+}
+double ui_overview_len(int k) { return k >= 0 && k < 2 ? ov_len[k] : 0; }
+
 static double overview_strip(int slot, const Track *t, double len, int y0) {
     const int x0 = 8, h = 32, half = h / 2, cy = y0 + half;
     col(BG); fill(0, y0, SCREEN_W, h);
@@ -1608,7 +1619,10 @@ static void draw_cue_regions(const CueBank *c, double len, int y0) {
 static void draw_overview(const Deck *d, int y0) {
     const int x0 = 8, h = 32;
     const Track *t = d->track;
-    double len = overview_strip(layout_single_deck() ? 0 : d->id, t, deck_length(d), y0);
+    int slot = layout_single_deck() ? 0 : d->id;
+    double len = overview_strip(slot, t, deck_length(d), y0);
+    ov_area[slot] = (SDL_Rect){x0, y0, OVW, h};   /* whole strip: tap/drag to seek */
+    ov_len[slot] = len;
     if (len <= 0) return;
     double pos = g_disp[d->id];
     int play_x = (int)fmin(OVW-1, fmax(0,pos / len * OVW));
@@ -2368,6 +2382,14 @@ int ui_browser_hit(int x, int y, int *arg) {
     return HIT_NONE;
 }
 int ui_browser_rows(void) { return g_brows[0] > 1 ? g_brows[0] - 1 : 1; }
+/* Vertical finger-scroll step: the browse row height in pixels (touch mode
+ * uses the extra-large "big" rows), so a swipe moves one row per step. */
+int ui_browse_row_px(void) {
+    int table = !g_touch && SCREEN_W >= 900;
+    if (table) return 32;
+    int big = g_touch ? 2 : (g_set.text_size > 0 ? g_set.text_size : 0);
+    return big == 2 ? 64 : big == 1 ? 58 : 50;
+}
 
 /* a five-point star, filled scanline by scanline (no glyph needed) */
 static void star(float cx, float cy, float r, Col c) {
@@ -4142,6 +4164,7 @@ void ui_draw(SDL_Renderer *r) {
     if (R != r) { R = r; }
     if (!screen_index) {
         memset(wave_area, 0, sizeof wave_area);
+        memset(ov_area, 0, sizeof ov_area);
         cross_area = (SDL_Rect){0};
     }
     player_count = 0;

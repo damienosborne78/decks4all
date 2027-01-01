@@ -1501,8 +1501,57 @@ static int wave_active(int k) {
     return w->active;
 }
 
+/* Whole-track overview strip: tap / drag anywhere on it to seek (a thin
+ * progress bar across the whole song). One finger at a time is tracked. */
+static int ov_hit = -1;               /* deck index being scrubbed (-1 none) */
+static SDL_TouchID ov_touch; static SDL_FingerID ov_fid;
+static void overview_seek(int k, double len, int x) {
+    int remote = remote_library_client(), side = layout_single_deck() ? assigned_deck_b() : k;
+    Deck *d = remote ? &remote_decks[side] : &g_eng.deck[k];
+    if ((remote && !link_connected()) || !deck_ready(d) || len <= 0) return;
+    double frac = (x - 8) / (double)(SCREEN_W - 16);
+    if (frac < 0) frac = 0; if (frac > 1) frac = 1;
+    double pos = frac * len, end = deck_length(d);
+    if (pos > end) pos = end;
+    if (remote) link_remote_seek(side, pos);
+    else { g_pending_cue[k] = 0; deck_seek_seconds(d, pos); }
+}
+/* Browse page: vertical finger swipe scrolls the track list, one row per
+ * thumb-step (the touch rows are 64 px tall). A plain tap still selects/loads
+ * through the synthetic mouse -- motion here is what makes it a swipe. */
+static int bs_finger;
+static SDL_TouchID bs_touch;
+static float bs_last_y, bs_acc;
+static void browse_swipe(const SDL_TouchFingerEvent *e) {
+    if (e->type == SDL_FINGERDOWN) {
+        bs_finger = 1; bs_touch = e->touchId; bs_last_y = e->y; bs_acc = 0;
+        return;
+    }
+    if (!bs_finger || bs_touch != e->touchId) return;
+    if (e->type == SDL_FINGERUP) { bs_finger = 0; return; }
+    if (g_ui.settings || g_ed.open || g_bd.open || g_bd.move >= 0) return;
+    float dy = (e->y - bs_last_y) * SCREEN_H; bs_last_y = e->y;
+    int rh = ui_browse_row_px(); if (rh <= 0) return;
+    bs_acc += dy;
+    int bn = remote_library_client() ? link_remote_library_count() : g_lib.n;
+    while (bs_acc >= rh) { bs_acc -= rh; g_ui.sel++; }
+    while (bs_acc <= -rh) { bs_acc += rh; g_ui.sel--; }
+    if (g_ui.sel >= bn) g_ui.sel = bn > 0 ? bn - 1 : 0;
+    if (g_ui.sel < 0) g_ui.sel = 0;
+    g_last_input = now_seconds();
+}
+
 static void wave_touch(const SDL_TouchFingerEvent *e) {
     if (e->type == SDL_FINGERDOWN) {
+        /* browse: a swipe scrolls the list */
+        if (g_ui.browser && !g_ui.settings && !g_ed.open) { browse_swipe(e); return; }
+        /* main screen: the whole-track overview strip seeks on tap/drag */
+        double olen; int ov = ui_overview_hit((int)(e->x * SCREEN_W), (int)(e->y * SCREEN_H), &olen);
+        if (ov >= 0 && olen > 0) {
+            ov_hit = ov; ov_touch = e->touchId; ov_fid = e->fingerId;
+            overview_seek(ov, olen, (int)(e->x * SCREEN_W));
+            return;
+        }
         double span;
         int k = ui_wave_hit((int)(e->x * SCREEN_W), (int)(e->y * SCREEN_H), &span);
         if (k < 0 || wave_active(k)) return;
@@ -1512,6 +1561,14 @@ static void wave_touch(const SDL_TouchFingerEvent *e) {
         drags[k] = (WaveDrag){.active=1, .playing=d->playing, .device=e->touchId,
             .remote=remote, .side=side, .position=deck_seconds(d),
             .finger=e->fingerId, .serial=d->track->serial, .x=e->x, .at=e->timestamp, .span=span};
+        return;
+    }
+    if (g_ui.browser && !g_ui.settings && !g_ed.open && bs_finger && bs_touch == e->touchId) {
+        browse_swipe(e); return;
+    }
+    if (ov_hit >= 0 && ov_touch == e->touchId && ov_fid == e->fingerId) {
+        if (e->type == SDL_FINGERUP) ov_hit = -1;
+        else overview_seek(ov_hit, ui_overview_len(ov_hit), (int)(e->x * SCREEN_W));
         return;
     }
     for (int k = 0; k < 2; k++) {

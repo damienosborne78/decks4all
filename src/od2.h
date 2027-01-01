@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.4"
+#define OD2_VERSION "1.6.5"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -883,6 +883,7 @@ enum { HIT_NONE, HIT_TAB, HIT_CLOSE, HIT_SETTINGS, HIT_ADD_MUSIC, HIT_ROW, HIT_H
 int  ui_browser_hit(int x, int y, int *arg);
 const char *ui_browser_side_path(int i);
 int  ui_browser_rows(void);           /* rows on screen (page size) */
+int  ui_browse_row_px(void);          /* browse row height in pixels (touch swipe step) */
 
 /* ---- settings (main.c) -------------------------------------------------- */
 typedef struct {
@@ -1004,6 +1005,8 @@ void ui_drop_second(void);
 void player_click(int x, int y, int down);
 void player_drag(int x);
 int ui_wave_hit(int x, int y, double *span);
+int ui_overview_hit(int x, int y, double *len);
+double ui_overview_len(int k);
 void deck_perform(Deck *,int,int);
 void deck_hot(Deck *d, int slot);
 void deck_reloop(Deck *d);

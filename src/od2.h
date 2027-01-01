@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.23"
+#define OD2_VERSION "1.6.24"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -454,6 +454,8 @@ typedef struct Engine {
     float   mg_ring[30]; int mg_ri, mg_rn;
     int     xcurve;               /* crossfader curve, see XCURVE_NAMES */
     float   xf_s;                 /* smoothed crossfader position (audio thread) */
+    float   vol_s[2];             /* smoothed deck volume (audio thread); one-poles after the fader,
+                                     so fader steps ramp like the crossfader instead of stair-stepping */
     _Atomic int fx_type[2][2];    /* UI / remote selection read by audio callback */
     int     play_quant;           /* PLAY quantized while SYNC is on */
     int     stem_fade;            /* STEM_FADE_*: how fast a stem mutes / comes back */

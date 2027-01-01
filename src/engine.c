@@ -1045,12 +1045,20 @@ void engine_render(float *out, int frames) {
                 }
                 g_eng.pfl_g[k] = pg;
             }
-            float g0 = d->volume * d->volume * (k == 0 ? pa : pb);
-            float g1 = d->volume * d->volume * (k == 0 ? na : nb);
+            /* The channel fader target (d->volume) is written straight from
+             * MIDI, so without smoothing a deep bass stair-steps on fast moves.
+             * One-pole it with the same 12 ms constant as the crossfader and
+             * ramp the gain per sample (g0 -> g1), so it glides like the
+             * crossfader instead of stepping at sub-block boundaries. */
+            float v0 = g_eng.vol_s[k], v1 = v0 + (d->volume - v0) * sa;
+            g_eng.vol_s[k] = v1;
+            if (v0 < 1e-4f) v0 = 1e-4f; if (v1 < 1e-4f) v1 = 1e-4f;
+            float g0 = v0 * v0 * (k == 0 ? pa : pb);
+            float g1 = v1 * v1 * (k == 0 ? na : nb);
             /* In external mixer mode the two stereo buses carry A and B.
              * Keep channel processing and bypass the internal crossfader. */
             float *bus=split && k?q:o;
-            if (split) g0=g1=d->volume*d->volume;
+            if (split) g0=g1=v1*v1;
             if (d->follow) g0=g1=0;                          /* the host plays the master; here only the cue */
             float gs = (g1 - g0) / n, pk = 0;
             for (int i = 0; i < n; i++) {

@@ -14,7 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-Settings g_set = { 0, 60, 600, 0, 0, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_HPF, FX_LPF } }, 0, 0,
+Settings g_set = { 0, 60, 600, 0, 0, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_HPF, FX_LPF } },
+                   { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },       /* fx_en: every FX offered by default */
+                   0, 0,
                    OUT_STEREO, 0, 0, 80, 1, 0, 3, 0, "", "",   /* ..., hp_auto, sync ms, cue buffer ms, bpm_range */
                    1, -14, AGM_TOP30, 3, 18, 0, TRIM_PER_TRACK, 1, -14, 2, 6, 0, -2, 0, 0,
                    1, STEM_FADE_SHORT, 0,   /* stems: load, mute fade, keep mutes */
@@ -42,6 +44,8 @@ static const int SETTINGS_ORDER[] = {
     PAGE_STEMS + 0, PAGE_STEMS + 1, PAGE_STEMS + 2,
     PAGE_DVS + 0, PAGE_DVS + 1, PAGE_DVS + 2, PAGE_DVS + 3, PAGE_DVS + 4, PAGE_DVS + 5,
     SET_HPF, SET_MASTER_GAIN, SET_XCURVE, SET_FPS, SET_STATS, SET_ZOOM,
+    SET_FX_EN, SET_FX_EN + 1, SET_FX_EN + 2, SET_FX_EN + 3, SET_FX_EN + 4,
+    SET_FX_EN + 5, SET_FX_EN + 6, SET_FX_EN + 7, SET_FX_EN + 8,
     PAGE_CREDITS
 };
 #define NSETTABS 13
@@ -62,6 +66,7 @@ int settings_tab_of(int s) {
     if (s >= PAGE_STEMS && s < PAGE_STEMS + NSTEMROWS) return 8;
     if (s >= PAGE_DVS && s < PAGE_DVS + DVS_ROWS) return 9;
     if (s == SET_HPF || s == SET_MASTER_GAIN || s == SET_XCURVE || s == SET_FPS || s == SET_STATS || s == SET_ZOOM) return 10;
+    if (s >= SET_FX_EN && s < SET_FX_EN + NFX - 1) return 10;   /* FX availability lives on ADVANCED */
     if (s == PAGE_CREDITS) return 12;
     if (s == SET_SKIN || s == SET_PALETTE || s == SET_WAVE || s == SET_BACKDROP) return 11;
     return 5;
@@ -94,6 +99,23 @@ static int *fx_setting_slot(int setting) {
     int slot = setting - SET_FX_AU;
     return &g_set.fx[slot / 2][slot % 2];
 }
+/* Step an FX slot's type by dir, skipping effects the user hides (fx_en),
+ * always landing on OFF (0) as a valid rest state so one can always turn an
+ * FX off.  Used by the on-deck FX cycle (MIDI), the touchscreen FX and the
+ * Settings slot rows, so a hidden effect never appears in any cycle. */
+int fx_cycle_step(int cur, int dir) {
+    for (int i = 1; i < NFX; i++) {
+        int n = dir >= 0 ? (cur + i) % NFX : (cur - i + NFX * NFX) % NFX;
+        if (n == FX_OFF || g_set.fx_en[n]) return n;
+    }
+    return FX_OFF;
+}
+/* The per-effect availability row for a SET id: returns the effect index
+ * (1..NFX-1; OFF=0 is always offered and has no row), or -1 out of range. */
+static int fx_en_effect(int setting) {
+    if (setting < SET_FX_EN || setting >= SET_FX_EN + NFX - 1) return -1;
+    return (setting - SET_FX_EN) + 1;      /* row 0 = effect 1 (LOW-PASS), row n = effect n+1 */
+}
 
 static const int FPS_V[]   = { 30, 60 };
 static const int HPF_V[]   = { 300, 400, 600, 800, 1000, 1500 };
@@ -108,6 +130,9 @@ static const char *NAMES[NSETTINGS] = {       /* the list's labels, by row (od2.
     [SET_KEYLOCK] = "Key lock on new decks", [SET_RANGE] = "Pitch range", [SET_QUANTIZE] = "Quantize", [SET_QUANT_DIV] = "Cue and loop grid",
     [SET_STATS] = "Show DSP / FPS", [SET_ZOOM] = "Default waveform zoom", [SET_XCURVE] = "Crossfader curve",
     [SET_FX_AU] = "Deck A stick up action", [SET_FX_AD] = "Deck A stick down action", [SET_FX_BU] = "Deck B stick up action", [SET_FX_BD] = "Deck B stick down action",
+    [SET_FX_EN] = "FX: LOW-PASS available", [SET_FX_EN + 1] = "FX: HIGH-PASS available", [SET_FX_EN + 2] = "FX: ECHO available",
+    [SET_FX_EN + 3] = "FX: REVERB available", [SET_FX_EN + 4] = "FX: ROLL available", [SET_FX_EN + 5] = "FX: GATE available",
+    [SET_FX_EN + 6] = "FX: CRUSH available", [SET_FX_EN + 7] = "FX: FLANGER available", [SET_FX_EN + 8] = "FX: NOISE available",
     [SET_PLAY_QUANT] = "Play button quantization", [SET_SYNC_LOCK] = "Sync tempo match",
     [SET_GAIN] = "Gain & loudness (auto-gain, master, limiter)",
     [SET_PLAYED] = "Played marks for this set", [SET_KEYSRC] = "Key display source", [SET_BPM_RANGE] = "BPM analysis range",
@@ -172,6 +197,12 @@ void settings_value(int i, char *b, size_t n) {
     case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: {
         int *v = fx_setting_slot(i);
         snprintf(b, n, "%s", v && *v >= 0 && *v < NFX ? FX_NAMES[*v] : FX_NAMES[FX_OFF]);
+        break;
+    }
+    case SET_FX_EN: case SET_FX_EN + 1: case SET_FX_EN + 2: case SET_FX_EN + 3: case SET_FX_EN + 4:
+    case SET_FX_EN + 5: case SET_FX_EN + 6: case SET_FX_EN + 7: case SET_FX_EN + 8: {
+        int e = fx_en_effect(i);
+        snprintf(b, n, "%s", e > 0 && e < NFX && g_set.fx_en[e] ? "SHOWN" : "HIDDEN");
         break;
     }
     case SET_PLAY_QUANT: snprintf(b, n, "%s", g_set.play_quant ? "QUANTIZED (with SYNC)" : "NOT QUANTIZED"); break;
@@ -273,7 +304,18 @@ void settings_change(int i, int dir) {
     case SET_XCURVE: g_set.xcurve = (g_set.xcurve + dir + NXCURVES) % NXCURVES; break;
     case SET_FX_AU: case SET_FX_AD: case SET_FX_BU: case SET_FX_BD: {
         int *v = fx_setting_slot(i);
-        if (v) *v = (*v + dir + NFX) % NFX;
+        if (v) *v = fx_cycle_step(*v, dir);          /* skip hidden FX, always allow OFF */
+        break;
+    }
+    case SET_FX_EN: case SET_FX_EN + 1: case SET_FX_EN + 2: case SET_FX_EN + 3: case SET_FX_EN + 4:
+    case SET_FX_EN + 5: case SET_FX_EN + 6: case SET_FX_EN + 7: case SET_FX_EN + 8: {
+        int e = fx_en_effect(i);
+        if (e > 0 && e < NFX) {
+            g_set.fx_en[e] = !g_set.fx_en[e];
+            if (!g_set.fx_en[e])                 /* hiding an in-use effect: drop those slots to OFF */
+                for (int k = 0; k < 2; k++) for (int s = 0; s < 2; s++)
+                    if (g_set.fx[k][s] == e) { g_set.fx[k][s] = g_eng.fx_type[k][s] = FX_OFF; }
+        }
         break;
     }
     case SET_PLAY_QUANT: g_set.play_quant = !g_set.play_quant; break;
@@ -311,7 +353,7 @@ void settings_load(const char *data_dir) {
             if (!strncmp(line,"quad_dev = ",11)) { snprintf(g_set.quad_dev,256,"%s",line+11); continue; }
             if (!strncmp(line, "out_dev = ", 10)) { snprintf(g_set.out_dev, sizeof g_set.out_dev, "%s", line + 10); continue; }
             if (!strncmp(line, "cue_dev = ", 10)) { snprintf(g_set.cue_dev, sizeof g_set.cue_dev, "%s", line + 10); continue; }
-            if (sscanf(line, " %63[a-z_] = %d", k, &v) != 2) continue;
+            if (sscanf(line, " %63[a-z_0-9] = %d", k, &v) != 2) continue;
             if (!strcmp(k, "skin")) ui_legacy_skin(v, &g_set.skin, &g_set.palette);       /* 1.1: one list of 9 */
             else if (!strcmp(k, "look_skin")) g_set.skin = v;
             else if (!strcmp(k, "look_palette")) g_set.palette = v;
@@ -329,6 +371,7 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "xcurve")) g_set.xcurve = v < 0 || v >= NXCURVES ? 0 : v;
             else if (!strncmp(k, "fx_", 3) && strlen(k) == 5 && (k[3] == 'a' || k[3] == 'b') && (k[4] == 'u' || k[4] == 'd'))
                 g_set.fx[k[3] == 'b'][k[4] == 'd'] = v < 0 || v >= NFX ? 0 : v;
+            else if (!strncmp(k, "fx_en_", 6) && k[6] >= '0' && k[6] <= '9') { int e = atoi(k + 6); if (e > 0 && e < NFX && !k[7]) g_set.fx_en[e] = !!v; }
             else if (!strcmp(k, "play_quant")) g_set.play_quant = !!v;
             else if (!strcmp(k, "sync_lock")) g_set.sync_lock = !!v;
             else if (!strcmp(k, "hotcue_mode_a") || !strcmp(k, "hotcue_mode_b")) g_set.hc_mode[k[12] == 'b'] = !!v;
@@ -410,6 +453,11 @@ void settings_save(void) {
             g_set.range_pct, g_set.quantize, g_set.show_stats, g_set.zoom_default, g_set.xcurve);
     fprintf(f, "fx_au = %d\nfx_ad = %d\nfx_bu = %d\nfx_bd = %d\n", g_set.fx[0][0], g_set.fx[0][1], g_set.fx[1][0], g_set.fx[1][1]);
     fprintf(f, "# fx: 0 off 1 low-pass 2 high-pass 3 echo 4 reverb 5 roll 6 gate 7 crush 8 flanger 9 noise\n");
+    fprintf(f, "fx_en_1 = %d\nfx_en_2 = %d\nfx_en_3 = %d\nfx_en_4 = %d\nfx_en_5 = %d\n"
+               "fx_en_6 = %d\nfx_en_7 = %d\nfx_en_8 = %d\nfx_en_9 = %d\n",
+            g_set.fx_en[1], g_set.fx_en[2], g_set.fx_en[3], g_set.fx_en[4], g_set.fx_en[5],
+            g_set.fx_en[6], g_set.fx_en[7], g_set.fx_en[8], g_set.fx_en[9]);
+    fprintf(f, "# fx_en_N: 1 offers that FX in the cycle, 0 hides it (OFF is always shown)\n");
     fprintf(f, "play_quant = %d\nsync_lock = %d\n", g_set.play_quant, g_set.sync_lock);
     fprintf(f, "hotcue_mode_a = %d\nhotcue_mode_b = %d\n", g_set.hc_mode[0], g_set.hc_mode[1]);
     fprintf(f, "# hotcue_mode: stick up / down plays 0 the stick FX, 1 hot cues (stick + START switches)\n");

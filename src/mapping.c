@@ -603,7 +603,7 @@ static void action_down(int a) {
     if (a == ACT_FX_PARAM_DN || a == ACT_FX_PARAM_UP) {
         int k = g_fx_active, dir = (a == ACT_FX_PARAM_UP) ? 1 : -1;
         int *v = &g_set.fx[k][1];                    /* always the FX section's slot (LPF) */
-        *v = (*v + dir + NFX) % NFX;
+        *v = fx_cycle_step(*v, dir);                 /* skip FX the user hides in Settings > Advanced */
         g_eng.fx_type[k][1] = *v;
         ui_toast("DECK %c FX%c: %s", 'A' + k, '2', FX_NAMES[*v]);
         return;
@@ -713,7 +713,7 @@ static void action_down(int a) {
         int k = (a == ACT_B_FX_BANK_UP || a == ACT_B_FX_BANK_DN);
         int dir = (a == ACT_A_FX_BANK_UP || a == ACT_B_FX_BANK_UP) ? 1 : -1;
         int *v = &g_set.fx[k][0];                     /* FX1 (stick-up slot) */
-        *v = (*v + dir + NFX) % NFX; g_eng.fx_type[k][0] = *v;
+        *v = fx_cycle_step(*v, dir); g_eng.fx_type[k][0] = *v;   /* skip hidden FX */
         ui_toast("DECK %c FX1: %s", k ? 'B' : 'A', FX_NAMES[*v]); break;
     }
     case ACT_A_LOAD: browser_load_deck(0); break;

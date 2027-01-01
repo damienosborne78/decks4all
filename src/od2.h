@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.24"
+#define OD2_VERSION "1.6.25"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -940,6 +940,7 @@ typedef struct {
     int zoom_default;             /* seconds */
     int xcurve;
     int fx[2][2];                 /* [deck][0 stick up, 1 stick down] */
+    int fx_en[NFX];               /* per-effect availability: 1 = offered in the cycle, 0 = hidden (OFF is always offered) */
     int play_quant;               /* 0 off, 1 quantized while SYNC is on */
     int sync_lock;                /* 0 AUTO (half/double), 1 LOCK (1:1 only) */
     int out_mode, master_mono, cue_mix, cue_level;      /* percent for mix / level */
@@ -1118,6 +1119,8 @@ enum {
     SET_PLAY_QUANT, SET_SYNC_LOCK,
     SET_PLAYED, SET_KEYSRC,
     SET_BPM_RANGE,                     /* the folder on screen (folder_range) */
+    SET_FX_EN,                      /* .. SET_FX_EN+(NFX-2): per-effect enable, effect index offset by 1 (OFF=0 is always offered) */
+    SET_FX_EN_LAST = SET_FX_EN + (NFX - 2),   /* (NFX-1) rows total; keeps NSETTINGS wide enough for the whole block */
     NSETTINGS
 };
 /* stems and layout submenu rows (settings.c) */
@@ -1142,6 +1145,7 @@ int         settings_tab_of(int setting);
 int         settings_is_cue_level(int setting);
 int         settings_visible_count(void);
 int         settings_row_at(int row);
+int         fx_cycle_step(int cur, int dir);   /* next FX offer in the cycle, skipping hidden (fx_en) effects */
 void        settings_value(int i, char *buf, size_t n);
 void        settings_change(int i, int dir);
 void        settings_save(void);

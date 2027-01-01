@@ -1,4 +1,10 @@
-# decks4all 1.6.3
+# decks4all 1.6.23
+
+> **Android build for the Reloop Mixtour Pro** — a complete, hardware-verified
+> MIDI map is built in (see `docs/FEATURES.md` and the printed
+> `Reloop_Mixtour_Pro_CheatSheet.pdf`). Install / update through **[Obtainium]**
+> the moment a new release drops — jump to
+> [Install with Obtainium](#install-with-obtainium).
 
 Use 1.6.3 on the host and controllers for client headphone cue and local
 grid preview in library sharing.
@@ -102,6 +108,36 @@ On EmuELEC-based firmware (the stock system of the R36 Ultra X, for one) the
 Ports menu lists launchers from their own folder: keep the `decks4all` folder
 in `roms/ports/` and put `decks4all.sh` in `roms/ports_scripts/`.
 
+## Install with Obtainium
+
+**[Obtainium]** is a free Android app-store-style installer that watches GitHub
+Releases, so you get **every update automatically** — no file download, no
+side-loading each version by hand. It's the recommended way to install decks4all
+on Android.
+
+1. Install **Obtainium** from [obtainium.im](https://obtainium.im) (or its
+   GitHub Releases), and open it.
+2. Tap **`+` (Add App)** in the top-right.
+3. In **Source URL**, paste:
+   ```
+   https://github.com/damienosborne78/decks4all
+   ```
+4. Tap **Add**. Obtainium will detect the `decks4all` Android debug APK from
+   the repo's GitHub **Releases** automatically.
+5. The app is installed. From now on, when a new release is tagged (for example
+   **1.6.24**), open Obtainium and tap **Update** — or enable auto-update on the
+   app's page.
+
+That's it. First-run tip for the Mixtour Pro: plug it in over USB (A → C) and
+play — the MIDI map (`docs/FEATURES.md`) and the printed
+`Reloop_Mixtour_Pro_CheatSheet.pdf` tell you every control.
+
+> **Why not a Play Store build?** decks4all is GPL-3.0 and this personal build
+> ships as a debug APK straight from GitHub Releases. Obtainium is the clean,
+> update-aware way to install it.
+
+[Obtainium]: https://obtainium.im
+
 How to play: [`port/decks4all/CONTROLS.md`](port/decks4all/CONTROLS.md).
 
 ## For developers
@@ -109,6 +145,8 @@ How to play: [`port/decks4all/CONTROLS.md`](port/decks4all/CONTROLS.md).
 |--|--|
 | [`docs/BUILDING.md`](docs/BUILDING.md) | every platform's build, step by step |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | source map, threads, audio path, screen layout, platform layer, how to add actions / settings / skins / FX, testing |
+| [`docs/FEATURES.md`](docs/FEATURES.md) | the Reloop Mixtour Pro MIDI map + day's features, amendment | 
+| [`docs/Reloop_Mixtour_Pro_CheatSheet.pdf`](docs/Reloop_Mixtour_Pro_CheatSheet.pdf) | printed MIDI-map cheat sheet |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | what changed |
 | [`docs/GOAL_STATUS.md`](docs/GOAL_STATUS.md) | implementation audit and remaining hardware validation |
 | [`THIRD_PARTY.md`](THIRD_PARTY.md) | libraries, fonts and their licences |

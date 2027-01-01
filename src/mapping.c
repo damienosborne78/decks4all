@@ -113,16 +113,19 @@ void midi_clock_send_tick(double now) {
 
 /* ---- Mixtour LED feedback ----------------------------------------------------
  * The Mixtour PRO lights a button by receiving the SAME note it sends, back on
- * its channel.  The note-on velocity byte is a 2-bit-per-channel RGB code
- * (0x30 = full red, 0x0C = green, 0x03 = blue, 0x3F = white; a hot-cue pad uses
- * velocity > 0 to pick its colour).  We reflect deck A/B state so the hardware
- * panel matches the screen: transport lamps go full-bright in their state colour
- * (a plain but intense colour reads as "on"), hot-cue pads get one colour per
- * slot, from the hardware-verified 8-colour palette.  Sending note-on velocity 0
- * turns a lamp off.  We push only what changed, so the USB pipe isn't flooded. */
-/* Mixtour Pro hot-cue pad colours, in slot order (hardware-verified via Mixxx) */
-static const uint8_t HOT_LED[8] = { 0x03, 0x0C, 0x30, 0x3F, 0x3C, 0x06, 0x09, 0x12 };
-/* transport state colours: on -> its own bright RGB code, off -> 0 */
+ * its channel, with the note-on velocity byte carrying the lamp command:
+ *   - TRANSPORT buttons (PLAY/CUE/SYNC/LOOP/PFL, DECK active, LOAD, SHIFT) are
+ *     BiLEDs: velocity 0 = off, 0x7F = full ON (manufacturer spec "OFF=00,
+ *     ON=7F").  There is no per-state RGB on these, so pushing an RGB colour
+ *     byte at them latches them wrong (that is why they were stuck red before).
+ *   - The 8 PAD buttons are RGB: the velocity byte is a 2-bit-per-channel RGB
+ *     code, but bit 6 (0x40) is the MASTER BRIGHTNESS bit -- without it a colour
+ *     is shown dimmed to 25%.  Full-bright = colour | 0x40.  A hot cue set shows
+ *     its own colour, an empty pad shows a dim blue so you can see it exists.
+ * We push only what changed, so the USB pipe isn't flooded. */
+/* Full-bright (|0x40) hot-cue pad colours, in slot order (dims at 0x03..0x3C) */
+static const uint8_t HOT_LED[8] = { 0x43, 0x0C+0x40, 0x30+0x40, 0x7F, 0x3C+0x40, 0x06+0x40, 0x09+0x40, 0x12+0x40 };
+#define HOT_EMPTY_LED 0x03                                  /* visible dim blue */
 static uint32_t g_led_last[NACT];
 void mapping_led_sync(double now) {
     if (!mapping_midi_device()) return;               /* only when a controller is attached */
@@ -147,19 +150,28 @@ void mapping_led_sync(double now) {
         int on;
         uint8_t col;
         if (src[i].act == ACT_A_PLAY || src[i].act == ACT_B_PLAY)
-            on = d->playing && !d->cue_preview, col = 0x0C;    /* green */
+            on = d->playing && !d->cue_preview;                 /* BiLED: full on = 0x7F */
         else if (src[i].act == ACT_A_LOOP || src[i].act == ACT_B_LOOP)
-            on = d->loop_on, col = 0x30;                        /* red */
+            on = d->loop_on;
         else if (src[i].act == ACT_A_SYNC || src[i].act == ACT_B_SYNC)
-            on = d->sync, col = 0x0C;                           /* green */
+            on = d->sync;
         else if (src[i].act == ACT_A_PFL  || src[i].act == ACT_B_PFL)
-            on = g_eng.pfl[d->id], col = 0x3F;                  /* white */
+            on = g_eng.pfl[d->id];
         else if (src[i].act == ACT_A_CUE  || src[i].act == ACT_B_CUE)
-            on = d->track ? 1 : 0, col = 0x0C;                  /* green: a deck is loaded */
-        else {
-            on = d->hotcue[slot] >= 0;                          /* hot cue set/empty */
-            col = on ? HOT_LED[slot] : 0;                       /* its colour, or off */
+            on = d->track ? 1 : 0;                              /* deck loaded */
+        else {                                                  /* pads: colour per slot */
+            on = d->hotcue[slot] >= 0;
+            col = on ? HOT_LED[slot] : HOT_EMPTY_LED;           /* its colour, or visible empty */
+            if (col == (uint8_t)g_led_last[src[i].act]) continue;
+            g_led_last[src[i].act] = (uint32_t)col;
+            uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, col };
+            plat_midi_out_write(b, 3);
+            continue;
         }
+        /* transport BiLEDs are toggle-type: FLASH is a sentinel (7F) and must
+         * NOT be used as steady ON or the lamp flashes.  Stable ON = the small
+         * steady value that shipped in 1.6.8 (found working on the hardware). */
+        col = on ? 15 : 0;
         if (col == (uint8_t)g_led_last[src[i].act]) continue;    /* unchanged colour */
         g_led_last[src[i].act] = (uint32_t)col;
         uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, col };

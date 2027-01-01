@@ -201,9 +201,24 @@ static void reopen_keep(const char *path) {
 }
 static void open_keyboard(int purpose, const char *text);
 static void load_to(int k);
+static void dlg_press(int b);
 /* MIDI LOAD buttons: load the currently selected browser row onto deck k.
  * Safe to call with the browser closed (loads whatever is selected). */
 void browser_load_deck(int k) { load_to(k); }
+/* MIDI browse-push: open the browser if shut, otherwise activate the highlighted
+ * row -- a folder (or the LIB_UP parent row) opens inside it, i.e. pressing over
+ * "up a folder" climbs back up; a track is loaded like a LOAD button. */
+void browser_enter(void) {
+    if (!g_ui.browser) { g_ui.browser = 1; if (g_lib.n > 1 && g_lib.e[0].kind == LIB_UP) g_ui.sel = 1; return; }
+    if (remote_library_client()) {
+        int n = link_remote_library_count();
+        if (g_ui.sel >= 0 && g_ui.sel < n) link_remote_library_request(g_ui.sel, assigned_deck_b());
+        return;
+    }
+    if (g_bd.open) { dlg_press(B_A); return; }
+    if (g_lib.n == 0) return;
+    load_to(0);
+}
 static void load_to(int k) {
     int reference=g_set.single==1 && k==1;
     if (layout_single_deck()) k = 0;

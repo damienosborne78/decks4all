@@ -666,7 +666,7 @@ static void action_down(int a) {
     case ACT_ZOOM_IN: zoom_step(-1); break;
     case ACT_ZOOM_OUT: zoom_step(+1); break;
     case ACT_QUANTIZE: g_eng.quantize = !g_eng.quantize; g_set.quantize = g_eng.quantize; ui_toast("QUANTIZE %s", g_eng.quantize ? "ON" : "OFF"); break;
-    case ACT_BROWSER: g_ui.browser = 1; break;
+    case ACT_BROWSER: browser_enter(); break;   /* open, or activate the selected row */
     case ACT_MASTER_UP: case ACT_MASTER_DOWN: case ACT_MASTER_RESET:
         master_manual(a == ACT_MASTER_RESET ? 0 : roundf(g_eng.master_db) + (a == ACT_MASTER_UP ? 1 : -1));
         g_set.headroom_db = (int)lroundf(g_eng.master_db);

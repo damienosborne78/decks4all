@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.14"
+#define OD2_VERSION "1.6.15"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -646,6 +646,7 @@ void library_open(const char *root, const char *cache, int rate);
 void library_close(void);
 void library_reopen(const char *root);   /* browse another folder */
 void browser_load_deck(int k);           /* load the selected row onto deck k (0 A, 1 B) */
+void browser_enter(void);                /* MIDI browse push: open, or activate the row */
 /* ---- lists (playlist.c): playlists, PREPARE, favorites ----------------------------
  * Every list is an M3U8 file in data/playlists/. PREPARE is Quick.m3u8 (the 1.5
  * Quick playlist). Favorites (folders and tracks) are data/favorites.txt. */

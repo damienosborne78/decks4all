@@ -123,9 +123,13 @@ void midi_clock_send_tick(double now) {
  *     is shown dimmed to 25%.  Full-bright = colour | 0x40.  A hot cue set shows
  *     its own colour, an empty pad shows a dim blue so you can see it exists.
  * We push only what changed, so the USB pipe isn't flooded. */
-/* Full-bright (|0x40) hot-cue pad colours, in slot order (dims at 0x03..0x3C) */
-static const uint8_t HOT_LED[8] = { 0x43, 0x0C+0x40, 0x30+0x40, 0x7F, 0x3C+0x40, 0x06+0x40, 0x09+0x40, 0x12+0x40 };
-#define HOT_EMPTY_LED 0x03                                  /* visible dim blue */
+/* Hot-cue pad colours in slot order (bright = ambient hue + 64).  Values are the
+ * hardware-verified RGB hues from the live capture: blue=3, green=4, cyan=5,
+ * red=32, white=25, yellow=24, magenta=17, violet=35. */
+static const uint8_t HOT_LED[8] = {
+    3+64, 4+64, 32+64, 25+64, 24+64, 17+64, 35+64, 5+64
+};
+#define HOT_EMPTY_LED 3                                  /* visible dim blue (ambient) */
 static uint32_t g_led_last[NACT];
 void mapping_led_sync(double now) {
     if (!mapping_midi_device()) return;               /* only when a controller is attached */
@@ -168,10 +172,12 @@ void mapping_led_sync(double now) {
             plat_midi_out_write(b, 3);
             continue;
         }
-        /* transport BiLEDs are toggle-type: FLASH is a sentinel (7F) and must
-         * NOT be used as steady ON or the lamp flashes.  Stable ON = the small
-         * steady value that shipped in 1.6.8 (found working on the hardware). */
-        col = on ? 15 : 0;
+        /* transport buttons are bi-colour (red/blue) LEDs; value = hue + brightness.
+         * Decks A/B (index 0/1) are BLUE: dim/border=2, bright/full=6 (captured
+         * on the hardware).  Values 8-63 are the controller's own pulse/animation
+         * states -- earlier attempts used 15 and 0x7F which are pulses, not
+         * steady lamps, which is why they looked dim (15) or flashed (0x7F). */
+        col = on ? 6 : 0;
         if (col == (uint8_t)g_led_last[src[i].act]) continue;    /* unchanged colour */
         g_led_last[src[i].act] = (uint32_t)col;
         uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, col };

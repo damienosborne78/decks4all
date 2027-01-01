@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.15"
+#define OD2_VERSION "1.6.16"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -828,6 +828,7 @@ extern int      g_pad_map[NLAYERS][B_COUNT];
 int         mapping_layer_used(int layer);                /* any button on that layer */
 extern MidiBind g_midi_map[NACT];
 extern float    g_midi_fx[2];                             /* MIDI FX knobs, -1..1 */
+extern float    g_fx_sec[2];                             /* Mixtour FX-section wet/dry, 0..1 (slot LPF) */
 const char *action_name(int act);
 int         action_deck(int act);                         /* 0 A, 1 B, -1 neither */
 int         action_continuous(int act);

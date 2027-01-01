@@ -1739,7 +1739,7 @@ static void continuous(float dt) {
         }
         /* the two effects are independent: a locked one holds (everywhere), the
          * other still follows the stick */
-        float tg[2] = { ftarget > 0 ? ftarget : 0, ftarget < 0 ? -ftarget : 0 };
+        float tg[2] = { ftarget > 0 ? ftarget : 0, (ftarget < 0 ? -ftarget : 0) + g_fx_sec[k] };
         for (int i = 0; i < 2; i++) if (g_ui.fx_lock[k][i]) tg[i] = g_ui.fx_lock_val[k][i];
         float jog=d->jog;
         if (dragging && drags[k].moved && drags[k].playing && now - drags[k].at < 80)

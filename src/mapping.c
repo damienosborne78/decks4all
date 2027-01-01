@@ -29,6 +29,11 @@ int      g_pad_map[NLAYERS][B_COUNT];
 const char *LAYER_PREFIX[NLAYERS] = { "", "SELECT + ", "START + ", "FN + " };
 MidiBind g_midi_map[NACT];
 float    g_midi_fx[2];
+/* The deck FILTER dial (g_midi_fx, via CC26) is the deck's HPF and is left to its
+ * own slot (0).  The FX section below is a SEPARATE individual FX on slot 1: it
+ * keeps its own wet/dry amount so the filter dial and the FX section never fight
+ * over the same variable/slot (they overlap otherwise). */
+float    g_fx_sec[2] = { 0.f, 0.f };   /* FX-section wet/dry 0..1, drives slot 1 (LPF) */
 int      g_midi_shift = 0;             /* Mixtour SHIFT latch: SHIFT+pad deletes the hot cue */
 static uint8_t g_midi_held[NACT];
 static int  g_fx_eng[2] = { 0, 0 };    /* per deck: +1 slot0 (FX1) / -1 slot1 (FX2) / 0 off */
@@ -172,8 +177,8 @@ void mapping_led_sync(double now) {
             on = d->track ? 1 : 0;                              /* deck loaded */
         else if (src[i].act == ACT_A_FX1  || src[i].act == ACT_B_FX1 ||
                  src[i].act == ACT_A_FX2  || src[i].act == ACT_B_FX2) {
-            int fk = src[i].deck, fs = (src[i].act == ACT_A_FX1 || src[i].act == ACT_B_FX1) ? 0 : 1;
-            on = g_fx_eng[fk] == (fs ? -1 : +1);               /* paddle engaged? */
+            int fk = src[i].deck;
+            on = g_fx_eng[fk] != 0;                            /* FX section engaged? */
             col = on ? 5 : 1;                                   /* blue: bright engaged, dim rest */
             if (col == (uint8_t)g_led_last[src[i].act]) continue;
             g_led_last[src[i].act] = (uint32_t)col;
@@ -526,27 +531,29 @@ static void gain_step(int k, float step) {
     else ui_toast("DECK %c  GAIN %+.0f dB", 'A' + k, d->trim_db);
 }
 
-/* signed g_midi_fx: + amount -> slot0 (FX1), - amount -> slot1 (FX2).  The paddle
- * chooses the slot (+/-1), the shared dry/wet knob scales it (0..1). */
+/* The FX section is its OWN individual FX on slot1 (LPF): the paddle just turns
+ * it on/off and the shared dry/wet knob scales the wet amount (0..1).  It lives
+ * in g_fx_sec[k] so it never touches g_midi_fx, which the deck FILTER dial owns
+ * (slot0, HPF) -- that separation is what stops the two overlapping. */
 static void fx_recompute(int k) {
-    g_midi_fx[k] = g_fx_dry * g_fx_eng[k];
+    g_fx_sec[k] = g_fx_eng[k] ? g_fx_dry : 0.f;
 }
 static void action_down(int a) {
     if (a == ACT_MIDI_SHIFT) { g_midi_shift = 1; return; }
     if (a == ACT_A_FX1 || a == ACT_A_FX2 || a == ACT_B_FX1 || a == ACT_B_FX2) {
+        /* FX section is one individual FX on slot1: either paddle engages it. */
         int k = (a == ACT_B_FX1 || a == ACT_B_FX2);
-        g_fx_eng[k] = (a == ACT_A_FX1 || a == ACT_B_FX1) ? +1 : -1;
+        g_fx_eng[k] = 1;
         g_fx_active = k;
         fx_recompute(k);
         return;
     }
     if (a == ACT_FX_PARAM_DN || a == ACT_FX_PARAM_UP) {
         int k = g_fx_active, dir = (a == ACT_FX_PARAM_UP) ? 1 : -1;
-        int slot = g_fx_eng[k] < 0 ? 1 : 0;          /* cycle the active slot's type */
-        int *v = &g_set.fx[k][slot];
+        int *v = &g_set.fx[k][1];                    /* always the FX section's slot (LPF) */
         *v = (*v + dir + NFX) % NFX;
-        g_eng.fx_type[k][slot] = *v;
-        ui_toast("DECK %c FX%c: %s", 'A' + k, slot ? '2' : '1', FX_NAMES[*v]);
+        g_eng.fx_type[k][1] = *v;
+        ui_toast("DECK %c FX%c: %s", 'A' + k, '2', FX_NAMES[*v]);
         return;
     }
     Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
@@ -733,9 +740,10 @@ static void action_value(int a, int v) {
     case ACT_XFADER: g_eng.xfade = x; break;
     case ACT_A_VOL: g_eng.deck[0].volume = x; break;
     case ACT_B_VOL: g_eng.deck[1].volume = x; break;
-    case ACT_A_FX: case ACT_B_FX: {                  /* centre detent = off */
+    case ACT_A_FX: case ACT_B_FX: {                  /* deck FILTER dial = HPF on slot 0 only,
+                                                        so it never overlaps the FX section (slot 1) */
         float f = (v - 64) / 63.f; if (fabsf(f) < 0.03f) f = 0; if (f < -1) f = -1;
-        g_midi_fx[a == ACT_B_FX] = f; break;
+        g_midi_fx[a == ACT_B_FX] = f > 0 ? f : 0; break;   /* positive half = HPF */
     }
     case ACT_A_TEMPO: case ACT_B_TEMPO: {
         Deck *d = &g_eng.deck[a == ACT_B_TEMPO];

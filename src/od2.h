@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.11"
+#define OD2_VERSION "1.6.12"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -805,6 +805,7 @@ enum {
     ACT_B_FX_DRY,
     ACT_A_LOAD,               /* load the selected browse row onto deck A */
     ACT_B_LOAD,               /* load the selected browse row onto deck B */
+    ACT_MIDI_SHIFT,           /* Mixtour SHIFT: latch, SHIFT+hotcue deletes it */
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */
@@ -1025,6 +1026,7 @@ int ui_overview_hit(int x, int y, double *len);
 double ui_overview_len(int k);
 void deck_perform(Deck *,int,int);
 void deck_hot(Deck *d, int slot);
+void deck_hot_delete(Deck *d, int slot);      /* SHIFT + pad: erase a stored hot cue */
 void deck_reloop(Deck *d);
 extern Settings g_set;
 /* Layout mode 3 is double-deck on the host and single-deck on its assigned

@@ -1727,6 +1727,16 @@ static void slip_end(Deck *d,int action) {
 static void store_cues(Deck *d) {
     cues_save(track_cache_dir(),d->track->path,&d->cues,0);
 }
+void deck_hot_delete(Deck *d,int slot) {
+    if (!deck_ready(d) || slot<0 || slot>=8) return;
+    if (!(d->cues.mask&(1u<<slot))) return;              /* nothing stored: leave it be */
+    engine_lock();
+    d->cues.mask &= ~(1u<<slot);
+    d->cues.hot[slot] = 0; d->cues.end[slot] = 0;
+    engine_unlock();
+    store_cues(d);
+    msg("DECK %c: HOT CUE %d deleted", 'A' + d->id, slot + 1);
+}
 void deck_hot(Deck *d,int slot) {
     if (!deck_ready(d) || slot<0 || slot>=8) return;
     CueBank *c=&d->cues;

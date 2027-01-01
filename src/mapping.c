@@ -29,6 +29,7 @@ int      g_pad_map[NLAYERS][B_COUNT];
 const char *LAYER_PREFIX[NLAYERS] = { "", "SELECT + ", "START + ", "FN + " };
 MidiBind g_midi_map[NACT];
 float    g_midi_fx[2];
+int      g_midi_shift = 0;             /* Mixtour SHIFT latch: SHIFT+pad deletes the hot cue */
 static uint8_t g_midi_held[NACT];
 int map_single;
 static char g_path[1100];
@@ -164,7 +165,7 @@ void mapping_led_sync(double now) {
         else if (src[i].act == ACT_A_CUE  || src[i].act == ACT_B_CUE)
             on = d->track ? 1 : 0;                              /* deck loaded */
         else {                                                  /* pads: colour per slot */
-            on = d->hotcue[slot] >= 0;
+            on = (d->cues.mask >> slot) & 1;                    /* stored in the CueBank the pads write */
             col = on ? HOT_LED[slot] : HOT_EMPTY_LED;           /* its colour, or visible empty */
             if (col == (uint8_t)g_led_last[src[i].act]) continue;
             g_led_last[src[i].act] = (uint32_t)col;
@@ -241,6 +242,7 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_B_FX_DRY] = { "B_FX_DRY", "Deck B  FX dry / wet", 1, 1 },
     [ACT_A_LOAD] = { "A_LOAD", "Load selected track - Deck A", 0, 0 },
     [ACT_B_LOAD] = { "B_LOAD", "Load selected track - Deck B", 1, 0 },
+    [ACT_MIDI_SHIFT] = { "MIDI_SHIFT", "Mixtour SHIFT latch (SHIFT+pad deletes cue)", -1, 0 },
     [ACT_NONE]         = { "NONE", "--", -1, 0 },
     [ACT_A_CUE]        = { "A_CUE", "Deck A  CUE", 0, 0 },
     [ACT_A_PLAY]       = { "A_PLAY", "Deck A  PLAY / PAUSE", 0, 0 },
@@ -376,6 +378,8 @@ static void mixtour_midi_defaults(void) {
     g_midi_map[ACT_XFADER] = (MidiBind){2,15,8};
     g_midi_map[ACT_CUE_MIX] = (MidiBind){2,15,13};
     g_midi_map[ACT_A_PFL] = (MidiBind){1,0,27};      g_midi_map[ACT_B_PFL] = (MidiBind){1,1,27};
+    /* SHIFT = global note 0x00 on ch15 (0x9F), per the hardware capture */
+    g_midi_map[ACT_MIDI_SHIFT] = (MidiBind){1,15,0};
     /* browse button + encoder (mixer side, ch15), load (pad row) and the two FX
      * bank buttons + dry/wet knob per deck (FX section).  Straight from the map:
      *   browse back=note7, browse=note6, library rotary=CC0 (ch15)
@@ -485,6 +489,7 @@ static void gain_step(int k, float step) {
 }
 
 static void action_down(int a) {
+    if (a == ACT_MIDI_SHIFT) { g_midi_shift = 1; return; }
     Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
     if (remote_library_client()) {
         /* In double-deck multiplayer (mode 4), ACT_B_* commands target deck B
@@ -543,10 +548,14 @@ static void action_down(int a) {
     case ACT_BANK: g_ui.bank ^= 1; ui_toast("Hot cues %s",g_ui.bank ? "E-H" : "A-D"); break;
     case ACT_HOT1: case ACT_HOT2: case ACT_HOT3: case ACT_HOT4:
     case ACT_HOT5: case ACT_HOT6: case ACT_HOT7: case ACT_HOT8:
-        deck_hot(A,4*g_ui.bank+a-ACT_HOT1); break;
+        if (g_midi_shift && (A->cues.mask >> (4*g_ui.bank+a-ACT_HOT1) & 1)) deck_hot_delete(A,4*g_ui.bank+a-ACT_HOT1);
+        else deck_hot(A,4*g_ui.bank+a-ACT_HOT1);
+        break;
     case ACT_B_HOT1: case ACT_B_HOT2: case ACT_B_HOT3: case ACT_B_HOT4:
     case ACT_B_HOT5: case ACT_B_HOT6: case ACT_B_HOT7: case ACT_B_HOT8:
-        deck_hot(B,4*g_ui.bank+a-ACT_B_HOT1); break;
+        if (g_midi_shift && (B->cues.mask >> (4*g_ui.bank+a-ACT_B_HOT1) & 1)) deck_hot_delete(B,4*g_ui.bank+a-ACT_B_HOT1);
+        else deck_hot(B,4*g_ui.bank+a-ACT_B_HOT1);
+        break;
     case ACT_MIXER:
         if (layout_single_deck()) { g_ui.hot_open = 0; g_ui.mixer_open ^= 1; }
         else g_set.hide_mixer ^= 1;
@@ -609,6 +618,7 @@ static void action_down(int a) {
 }
 
 static void action_up(int a) {
+    if (a == ACT_MIDI_SHIFT) { g_midi_shift = 0; return; }
     if (remote_library_client() && (a == ACT_A_CUE || a == ACT_B_CUE)) {
         if (g_set.single==2 && !link_connected() && g_eng.deck[1].track) deck_cue_up(&g_eng.deck[1]);
         int cmd = LINK_CMD_CUE_UP;

@@ -2490,6 +2490,14 @@ int main(int argc, char **argv) {
      * layout is right on the first try on any handheld PortMaster knows.
      * OD2_PAD=native / gc in pad.conf forces one or the other. */
     g_pad_native = pad_native();
+    /* Android: prefer AAudio over OpenSL ES.  OpenSL only knows the default
+     * device (OnlyHasDefaultOutputDevice / no DetectDevices), so a class-compliant
+     * USB DJ interface like the Reloop Mixtour Pro is invisible to the output
+     * picker there.  AAudio enumerates every output and can open one by device id
+     * (setDeviceId), which is what OUT_QUAD / SPLIT DECK 4 OUT needs. */
+#ifdef __ANDROID__
+    SDL_SetHint(SDL_HINT_AUDIODRIVER, "AAudio");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_EVENTS
                  | (g_pad_native ? 0 : SDL_INIT_GAMECONTROLLER)) != 0) {
         od2_log("SDL_Init: %s", SDL_GetError()); return 1;

@@ -521,7 +521,13 @@ const char *audio_row_name(int i) {
 
 static void dev_label(const char *name, char *b, size_t n) {
     if (!name[0]) { snprintf(b, n, "SYSTEM DEFAULT"); return; }
-    snprintf(b, n, "%s", name);
+    /* On Android the SDL device is named "<id> <product name>" (the id prefix
+     * is parsed back by the AAudio driver); for display hide the numeric id so
+     * the picker reads "Reloop Mixtour Pro (USB)" not "4000 Reloop Mixtour Pro". */
+    const char *s = name;
+    while (*s >= '0' && *s <= '9') s++;
+    if (s > name && *s == ' ') s++;
+    snprintf(b, n, "%s", s > name ? s : name);
 }
 
 void audio_row_value(int i, char *b, size_t n) {

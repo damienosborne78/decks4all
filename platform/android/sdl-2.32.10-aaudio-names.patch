@@ -1,0 +1,137 @@
+--- a/src/core/android/SDL_android.c
++++ b/src/core/android/SDL_android.c
+@@ -341,6 +341,7 @@
+ 
+ /* method signatures */
+ static jmethodID midGetAudioOutputDevices;
++static jmethodID midGetAudioOutputLabels;
+ static jmethodID midGetAudioInputDevices;
+ static jmethodID midAudioOpen;
+ static jmethodID midAudioWriteByteBuffer;
+@@ -670,6 +671,9 @@
+     midGetAudioOutputDevices = (*env)->GetStaticMethodID(env, mAudioManagerClass,
+                                                          "getAudioOutputDevices",
+                                                          "()[I");
++    midGetAudioOutputLabels = (*env)->GetStaticMethodID(env, mAudioManagerClass,
++                                                        "getAudioOutputDeviceLabels",
++                                                        "()[Ljava/lang/String;");
+     midGetAudioInputDevices = (*env)->GetStaticMethodID(env, mAudioManagerClass,
+                                                         "getAudioInputDevices",
+                                                         "()[I");
+@@ -1494,6 +1498,32 @@
+     (*env)->GetIntArrayRegion(env, result, 0, *length, devices);
+ }
+ 
++void Android_JNI_GetAudioDeviceLabels(char **labels, int *length, int max_len)
++{
++    JNIEnv *env = Android_JNI_GetEnv();
++    jobjectArray result;
++    if (!midGetAudioOutputLabels) { *length = 0; return; }   /* older Java: labels are optional */
++    result = (*env)->CallStaticObjectMethod(env, mAudioManagerClass, midGetAudioOutputLabels);
++    if (!result) { *length = 0; return; }
++
++    *length = (*env)->GetArrayLength(env, result);
++    *length = SDL_min(*length, max_len);
++
++    /* Caller owns the returned strings (free with SDL_free). */
++    for (int i = 0; i < *length; ++i) {
++        jstring js = (jstring)(*env)->GetObjectArrayElement(env, result, i);
++        if (js) {
++            const char *s = (*env)->GetStringUTFChars(env, js, NULL);
++            labels[i] = s ? SDL_strdup(s) : NULL;
++            (*env)->ReleaseStringUTFChars(env, js, s);
++            (*env)->DeleteLocalRef(env, js);
++        } else {
++            labels[i] = NULL;
++        }
++    }
++    (*env)->DeleteLocalRef(env, result);
++}
++
+ void Android_DetectDevices(void)
+ {
+     int inputs[100];
+@@ -1517,13 +1547,28 @@
+ 
+     Android_JNI_GetAudioDevices(outputs, &outputs_length, 100, 0 /* output devices */);
+ 
++    /* Fetch a friendly, human-readable label per output device (index-aligned
++     * with the ids above).  We keep the numeric id as a numeric prefix so the
++     * AAudio driver can still SDL_atoi() it to find the device, while the app's
++     * output picker shows a meaningful name (e.g. "4000 Reloop Mixtour Pro"). */
++    char *labels[100];
++    int   labels_length = 0;
++    SDL_zeroa(labels);
++    Android_JNI_GetAudioDeviceLabels(labels, &labels_length, 100);
++
+     for (int i = 0; i < outputs_length; ++i) {
+         int device_id = outputs[i];
+         char device_name[64];
+-        SDL_snprintf(device_name, sizeof(device_name), "%d", device_id);
++        const char *label = (i < labels_length && labels[i]) ? labels[i] : NULL;
++        if (label && *label) {
++            SDL_snprintf(device_name, sizeof(device_name), "%d %s", device_id, label);
++        } else {
++            SDL_snprintf(device_name, sizeof(device_name), "%d", device_id);
++        }
+         SDL_Log("Adding output device with name %s", device_name);
+         SDL_AddAudioDevice(SDL_FALSE, SDL_strdup(device_name), NULL, (void *)((size_t)device_id + 1));
+     }
++    for (int i = 0; i < labels_length; ++i) SDL_free(labels[i]);
+ }
+ 
+ int Android_JNI_OpenAudioDevice(int iscapture, int device_id, SDL_AudioSpec *spec)
+
+--- a/src/core/android/SDL_android.h
++++ b/src/core/android/SDL_android.h
+@@ -53,6 +53,7 @@
+ 
+ /* Audio support */
+ extern void Android_DetectDevices(void);
++extern void Android_JNI_GetAudioDeviceLabels(char **labels, int *length, int max_len);
+ extern int Android_JNI_OpenAudioDevice(int iscapture, int device_id, SDL_AudioSpec *spec);
+ extern void *Android_JNI_GetAudioBuffer(void);
+ extern void Android_JNI_WriteAudioBuffer(void);
+
+--- a/android-project/app/src/main/java/org/libsdl/app/SDLAudioManager.java
++++ b/android-project/app/src/main/java/org/libsdl/app/SDLAudioManager.java
+@@ -333,6 +333,38 @@
+     }
+ 
+     /**
++     * Friendly, human-readable labels for each output device, index-aligned with
++     * getAudioOutputDevices().  For a USB audio interface the product name is the
++     * DJ device (e.g. "Reloop Mixtour Pro"); we also append the device type so the
++     * app can tell a USB mixer from the tablet speaker or Bluetooth.
++     * This method is called by SDL using JNI.
++     */
++    public static String[] getAudioOutputDeviceLabels() {
++        if (Build.VERSION.SDK_INT >= 24 /* Android 7.0 (N) */) {
++            AudioManager audioManager = (AudioManager) mContext.getSystemService(Context.AUDIO_SERVICE);
++            return Arrays.stream(audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
++                    .map(deviceInfo -> {
++                        String name = deviceInfo.getProductName() != null
++                                ? deviceInfo.getProductName().toString() : "";
++                        String type;
++                        switch (deviceInfo.getType()) {
++                            case AudioDeviceInfo.TYPE_USB_ACCESSORY: type = "USB"; break;
++                            case AudioDeviceInfo.TYPE_USB_DEVICE:    type = "USB"; break;
++                            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: type = "Bluetooth"; break;
++                            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: type = "Speaker"; break;
++                            default: type = null;
++                        }
++                        if (type == null) return name;
++                        return (name.length() > 0 && !name.toLowerCase().contains(type.toLowerCase()))
++                                ? name + " (" + type + ")" : name;
++                    })
++                    .toArray(String[]::new);
++        } else {
++            return new String[0];
++        }
++    }
++
++    /**
+      * This method is called by SDL using JNI.
+      */
+     public static int[] getAudioInputDevices() {
+

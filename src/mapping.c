@@ -131,7 +131,8 @@ static const uint8_t HOT_LED[8] = {
     3+64, 4+64, 32+64, 25+64, 24+64, 17+64, 35+64, 5+64
 };
 #define HOT_EMPTY_LED 3                                  /* visible dim blue (ambient) */
-static uint32_t g_led_last[NACT];
+static uint32_t g_led_last[NACT];                        /* per-ACT cache (transport) */
+static uint32_t g_pad_led[2][128];                       /* per-(ch,note) cache: both pad layers */
 void mapping_led_sync(double now) {
     if (!mapping_midi_device()) return;               /* only when a controller is attached */
     if (!g_mclk_out.open) midi_clock_send_open();     /* lazily open the shared out port */
@@ -167,10 +168,17 @@ void mapping_led_sync(double now) {
         else {                                                  /* pads: colour per slot */
             on = (d->cues.mask >> slot) & 1;                    /* stored in the CueBank the pads write */
             col = on ? HOT_LED[slot] : HOT_EMPTY_LED;           /* its colour, or visible empty */
-            if (col == (uint8_t)g_led_last[src[i].act]) continue;
-            g_led_last[src[i].act] = (uint32_t)col;
-            uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, col };
-            plat_midi_out_write(b, 3);
+            /* Render both pad layers: the normal note (0x14+slot) AND the SHIFT
+             * layer (0x1C+slot, i.e. num+8), because the Mixtour swaps its LED
+             * output to the shift layer while SHIFT is held.  Cache per note so
+             * the two layers never fight over one ACT slot. */
+            for (int layer = 0; layer < 2; layer++) {
+                int n = src[i].num + 8 * layer;
+                if (col == (uint8_t)g_pad_led[src[i].ch][n]) continue;
+                g_pad_led[src[i].ch][n] = (uint32_t)col;
+                uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)n, col };
+                plat_midi_out_write(b, 3);
+            }
             continue;
         }
         /* transport buttons are bi-colour (red/blue) LEDs; value = hue + brightness.
@@ -931,6 +939,19 @@ static void midi_message(int type, int ch, int num, int val) {
         char b[48]; midi_bind_text(&g_midi_map[g_learn], b, sizeof b);
         ui_toast("%s -> %s", b, action_name(g_learn));
         g_learn = -1;
+        return;
+    }
+    /* Mixtour encodes SHIFT into the pad note: 0x14-0x1B = normal, 0x1C-0x23 =
+     * SHIFT+pad (per the hardware capture).  A SHIFT+pad acts as DELETE on an
+     * existing hot cue.  ch4 = deck A, ch5 = deck B. */
+    if ((ch == 4 || ch == 5) && num >= 0x1C && num <= 0x23) {
+        int slot = num - 0x1C;                       /* 0-7 */
+        Deck *d = &g_eng.deck[ch == 4 ? 0 : 1];
+        if (type == 1) {
+            int disp = slot + (g_ui.bank ? 4 : 0);   /* match the normal pad's bank mapping */
+            if ((d->cues.mask >> disp) & 1) deck_hot_delete(d, disp);
+            else deck_hot(d, disp);
+        }
         return;
     }
     int t = type == 2 ? 2 : 1;

@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.8"
+#define OD2_VERSION "1.6.9"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -645,6 +645,7 @@ int rekordbox_open(const char *,LibEntry *(*)(const char *,const char *,int));
 void library_open(const char *root, const char *cache, int rate);
 void library_close(void);
 void library_reopen(const char *root);   /* browse another folder */
+void browser_load_deck(int k);           /* load the selected row onto deck k (0 A, 1 B) */
 /* ---- lists (playlist.c): playlists, PREPARE, favorites ----------------------------
  * Every list is an M3U8 file in data/playlists/. PREPARE is Quick.m3u8 (the 1.5
  * Quick playlist). Favorites (folders and tracks) are data/favorites.txt. */
@@ -794,6 +795,16 @@ enum {
     ACT_SHIFT_DOWN, ACT_SHIFT_UP, ACT_SHIFT_RESET, ACT_REV_TOGGLE, ACT_SLIP_REV,
     ACT_A_JOG, ACT_B_JOG, ACT_A_JOG64, ACT_B_JOG64,
     ACT_MIX_MODE,
+    /* MIDI controller extras (Reloop Mixtour Pro): browser + load + FX bank */
+    ACT_BROWSE_SCROLL,        /* continuous: browse encoder up/down */
+    ACT_A_FX_BANK_DN,         /* deck A: FX param - / previous bank */
+    ACT_A_FX_BANK_UP,         /* deck A: FX param + / next bank */
+    ACT_B_FX_BANK_DN,
+    ACT_B_FX_BANK_UP,
+    ACT_A_FX_DRY,             /* deck A: FX dry/wet (continuous) */
+    ACT_B_FX_DRY,
+    ACT_A_LOAD,               /* load the selected browse row onto deck A */
+    ACT_B_LOAD,               /* load the selected browse row onto deck B */
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */

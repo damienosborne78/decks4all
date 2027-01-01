@@ -112,12 +112,17 @@ void midi_clock_send_tick(double now) {
 }
 
 /* ---- Mixtour LED feedback ----------------------------------------------------
- * The Mixtour lights a button by receiving the SAME note it sends, back on its
- * channel: note-on velocity>0 lights it, note-on velocity 0 (or note-off) turns
- * it off.  We reflect deck A/B state so the hardware panel matches the screen.
- * Open the out port as soon as the out write is possible (the Java bridge sets
- * sInPort on device attach) and push a differential update --- only what changed,
- * so we don't flood the USB pipe every frame. */
+ * The Mixtour PRO lights a button by receiving the SAME note it sends, back on
+ * its channel.  The note-on velocity byte is a 2-bit-per-channel RGB code
+ * (0x30 = full red, 0x0C = green, 0x03 = blue, 0x3F = white; a hot-cue pad uses
+ * velocity > 0 to pick its colour).  We reflect deck A/B state so the hardware
+ * panel matches the screen: transport lamps go full-bright in their state colour
+ * (a plain but intense colour reads as "on"), hot-cue pads get one colour per
+ * slot, from the hardware-verified 8-colour palette.  Sending note-on velocity 0
+ * turns a lamp off.  We push only what changed, so the USB pipe isn't flooded. */
+/* Mixtour Pro hot-cue pad colours, in slot order (hardware-verified via Mixxx) */
+static const uint8_t HOT_LED[8] = { 0x03, 0x0C, 0x30, 0x3F, 0x3C, 0x06, 0x09, 0x12 };
+/* transport state colours: on -> its own bright RGB code, off -> 0 */
 static uint32_t g_led_last[NACT];
 void mapping_led_sync(double now) {
     if (!mapping_midi_device()) return;               /* only when a controller is attached */
@@ -138,17 +143,26 @@ void mapping_led_sync(double now) {
     };
     for (unsigned i = 0; i < sizeof src / sizeof src[0]; i++) {
         Deck *d = src[i].deck ? db : da;
+        int slot = src[i].num - 20;                    /* hot-cue index, valid for pads */
         int on;
+        uint8_t col;
         if (src[i].act == ACT_A_PLAY || src[i].act == ACT_B_PLAY)
-            on = d->playing && !d->cue_preview;
-        else if (src[i].act == ACT_A_LOOP || src[i].act == ACT_B_LOOP) on = d->loop_on;
-        else if (src[i].act == ACT_A_SYNC || src[i].act == ACT_B_SYNC) on = d->sync;
-        else if (src[i].act == ACT_A_PFL  || src[i].act == ACT_B_PFL)  on = g_eng.pfl[d->id];
-        else if (src[i].act == ACT_A_CUE  || src[i].act == ACT_B_CUE)  on = d->track ? 1 : 0;
-        else on = d->hotcue[src[i].num - 20] >= 0;      /* hot cue slot occupied */
-        if (on == (int)g_led_last[src[i].act]) continue; /* unchanged */
-        g_led_last[src[i].act] = (uint32_t)on;
-        uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, (uint8_t)(on ? 15 : 0) };
+            on = d->playing && !d->cue_preview, col = 0x0C;    /* green */
+        else if (src[i].act == ACT_A_LOOP || src[i].act == ACT_B_LOOP)
+            on = d->loop_on, col = 0x30;                        /* red */
+        else if (src[i].act == ACT_A_SYNC || src[i].act == ACT_B_SYNC)
+            on = d->sync, col = 0x0C;                           /* green */
+        else if (src[i].act == ACT_A_PFL  || src[i].act == ACT_B_PFL)
+            on = g_eng.pfl[d->id], col = 0x3F;                  /* white */
+        else if (src[i].act == ACT_A_CUE  || src[i].act == ACT_B_CUE)
+            on = d->track ? 1 : 0, col = 0x0C;                  /* green: a deck is loaded */
+        else {
+            on = d->hotcue[slot] >= 0;                          /* hot cue set/empty */
+            col = on ? HOT_LED[slot] : 0;                       /* its colour, or off */
+        }
+        if (col == (uint8_t)g_led_last[src[i].act]) continue;    /* unchanged colour */
+        g_led_last[src[i].act] = (uint32_t)col;
+        uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, col };
         plat_midi_out_write(b, 3);
     }
     (void)now;
@@ -200,6 +214,15 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_A_PITCH_UP] = {"A_PITCH_UP","Deck A  tempo +",0,0},
     [ACT_B_PITCH_DOWN] = {"B_PITCH_DOWN","Deck B  tempo -",1,0},
     [ACT_B_PITCH_UP] = {"B_PITCH_UP","Deck B  tempo +",1,0},
+    [ACT_BROWSE_SCROLL] = { "BROWSE_SCROLL", "Browse encoder scroll", -1, 1 },
+    [ACT_A_FX_BANK_DN] = { "A_FX_BANK_DN", "Deck A  FX param -", 0, 0 },
+    [ACT_A_FX_BANK_UP] = { "A_FX_BANK_UP", "Deck A  FX param +", 0, 0 },
+    [ACT_B_FX_BANK_DN] = { "B_FX_BANK_DN", "Deck B  FX param -", 1, 0 },
+    [ACT_B_FX_BANK_UP] = { "B_FX_BANK_UP", "Deck B  FX param +", 1, 0 },
+    [ACT_A_FX_DRY] = { "A_FX_DRY", "Deck A  FX dry / wet", 0, 1 },
+    [ACT_B_FX_DRY] = { "B_FX_DRY", "Deck B  FX dry / wet", 1, 1 },
+    [ACT_A_LOAD] = { "A_LOAD", "Load selected track - Deck A", 0, 0 },
+    [ACT_B_LOAD] = { "B_LOAD", "Load selected track - Deck B", 1, 0 },
     [ACT_NONE]         = { "NONE", "--", -1, 0 },
     [ACT_A_CUE]        = { "A_CUE", "Deck A  CUE", 0, 0 },
     [ACT_A_PLAY]       = { "A_PLAY", "Deck A  PLAY / PAUSE", 0, 0 },
@@ -335,6 +358,17 @@ static void mixtour_midi_defaults(void) {
     g_midi_map[ACT_XFADER] = (MidiBind){2,15,8};
     g_midi_map[ACT_CUE_MIX] = (MidiBind){2,15,13};
     g_midi_map[ACT_A_PFL] = (MidiBind){1,0,27};      g_midi_map[ACT_B_PFL] = (MidiBind){1,1,27};
+    /* browse button + encoder (mixer side, ch15), load (pad row) and the two FX
+     * bank buttons + dry/wet knob per deck (FX section).  Straight from the map:
+     *   browse back=note7, browse=note6, library rotary=CC0 (ch15)
+     *   load deck A=note10 ch4, deck B=note10 ch5,  FX param=CC2 (shared),
+     *   FX1 bank prev/next=note11/12, FX2 prev/next=note13/14 (ch8 deck A, ch9 B) */
+    g_midi_map[ACT_BROWSER] = (MidiBind){1,15,6};
+    g_midi_map[ACT_BROWSE_SCROLL] = (MidiBind){2,15,0};
+    g_midi_map[ACT_A_LOAD] = (MidiBind){1,4,10};      g_midi_map[ACT_B_LOAD] = (MidiBind){1,5,10};
+    g_midi_map[ACT_A_FX_BANK_UP] = (MidiBind){1,8,12}; g_midi_map[ACT_A_FX_BANK_DN] = (MidiBind){1,8,11};
+    g_midi_map[ACT_B_FX_BANK_UP] = (MidiBind){1,9,12}; g_midi_map[ACT_B_FX_BANK_DN] = (MidiBind){1,9,11};
+    g_midi_map[ACT_A_FX_DRY] = (MidiBind){2,8,9};     g_midi_map[ACT_B_FX_DRY] = (MidiBind){2,9,9};
     g_midi_map[ACT_HOT1] = (MidiBind){1,4,20};  g_midi_map[ACT_HOT2] = (MidiBind){1,4,21};
     g_midi_map[ACT_HOT3] = (MidiBind){1,4,22};  g_midi_map[ACT_HOT4] = (MidiBind){1,4,23};
     g_midi_map[ACT_HOT5] = (MidiBind){1,4,24};  g_midi_map[ACT_HOT6] = (MidiBind){1,4,25};
@@ -529,6 +563,16 @@ static void action_down(int a) {
     case ACT_XF_A: g_eng.xfade = 0.f; ui_toast("CROSSFADER: A"); break;
     case ACT_XF_B: g_eng.xfade = 1.f; ui_toast("CROSSFADER: B"); break;
     case ACT_XF_CENTRE: g_eng.xfade = .5f; ui_toast("CROSSFADER: centre"); break;
+    case ACT_A_FX_BANK_UP: case ACT_A_FX_BANK_DN:
+    case ACT_B_FX_BANK_UP: case ACT_B_FX_BANK_DN: {
+        int k = (a == ACT_B_FX_BANK_UP || a == ACT_B_FX_BANK_DN);
+        int dir = (a == ACT_A_FX_BANK_UP || a == ACT_B_FX_BANK_UP) ? 1 : -1;
+        int *v = &g_set.fx[k][0];                     /* FX1 (stick-up slot) */
+        *v = (*v + dir + NFX) % NFX; g_eng.fx_type[k][0] = *v;
+        ui_toast("DECK %c FX1: %s", k ? 'B' : 'A', FX_NAMES[*v]); break;
+    }
+    case ACT_A_LOAD: browser_load_deck(0); break;
+    case ACT_B_LOAD: browser_load_deck(1); break;
     case ACT_A_STEM_VOC: case ACT_A_STEM_DRM: case ACT_A_STEM_BAS: case ACT_A_STEM_INS: stem_toggle(0, a - ACT_A_STEM_VOC); break;
     case ACT_B_STEM_VOC: case ACT_B_STEM_DRM: case ACT_B_STEM_BAS: case ACT_B_STEM_INS: stem_toggle(1, a - ACT_B_STEM_VOC); break;
     case ACT_A_STEMS_ALL: stems_all(0); break;
@@ -624,6 +668,15 @@ static void action_value(int a, int v) {
         g_eng.deck[1].stem_vol[a - ACT_B_STEM_VOC_VOL] = x; break;
     case ACT_CUE_MIX: g_eng.cue_mix = x; g_set.cue_mix = (int)lroundf(x * 100); break;
     case ACT_CUE_VOL: g_eng.cue_level = x; g_set.cue_level = (int)lroundf(x * 100); break;
+    case ACT_BROWSE_SCROLL: {                     /* library rotary: 64 = centre, + = down, - = up */
+        int d = v - 64;
+        if (d) { g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; }
+        break;
+    }
+    case ACT_A_FX_DRY: g_midi_fx[0] = (v - 64) / 63.f; break;   /* 64 = no fx, full = most fx */
+    case ACT_B_FX_DRY: g_midi_fx[1] = (v - 64) / 63.f; break;
+    case ACT_A_LOAD: browser_load_deck(0); break;
+    case ACT_B_LOAD: browser_load_deck(1); break;
     }
 }
 

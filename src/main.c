@@ -200,6 +200,10 @@ static void reopen_keep(const char *path) {
     browse_to(r, p[0] ? p : NULL);
 }
 static void open_keyboard(int purpose, const char *text);
+static void load_to(int k);
+/* MIDI LOAD buttons: load the currently selected browser row onto deck k.
+ * Safe to call with the browser closed (loads whatever is selected). */
+void browser_load_deck(int k) { load_to(k); }
 static void load_to(int k) {
     int reference=g_set.single==1 && k==1;
     if (layout_single_deck()) k = 0;

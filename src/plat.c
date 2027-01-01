@@ -201,9 +201,15 @@ void plat_midi_out_close(void) {}
 #elif defined(__ANDROID__)
 #include <jni.h>
 static atomic_int usb_ready;
+static JavaVM *g_plat_vm;
+static jobject  g_plat_midout_class;         /* global ref: br.com.decks4all.alpha.Player */
+static jmethodID g_plat_midout_method;       /* Player.midiOutput([BII)V */
 JNIEXPORT void JNICALL Java_br_com_decks4all_alpha_Player_midiReady(JNIEnv *env,jclass c,jboolean ready) {
-    (void)env; (void)c;
     atomic_store(&usb_ready,ready);
+    (*env)->GetJavaVM(env,&g_plat_vm);
+    if (g_plat_midout_class) (*env)->DeleteGlobalRef(env,g_plat_midout_class), g_plat_midout_class=NULL;
+    g_plat_midout_class=(*env)->NewGlobalRef(env,c);
+    g_plat_midout_method=(*env)->GetStaticMethodID(env,c,"midiOutput","([BII)V");
 }
 JNIEXPORT void JNICALL Java_br_com_decks4all_alpha_Player_midiInput(JNIEnv *env,jclass c,jbyteArray a,jint offset,jint count) {
     (void)c;
@@ -222,8 +228,20 @@ int plat_midi_open(char *name,size_t n) {
 }
 int plat_midi_read(uint8_t *buf,int max) { return atomic_load(&usb_ready)?mq_pop(buf,max):-1; }
 void plat_midi_close(void) { atomic_store(&g_mq_r,atomic_load(&g_mq_w)); }
-int  plat_midi_out_open(char *name, size_t n) { (void)name; (void)n; return 0; }
-int  plat_midi_out_write(const uint8_t *buf, int len) { (void)buf; (void)len; return -1; }
+int  plat_midi_out_open(char *name, size_t n) { snprintf(name,n,"Android USB MIDI"); return 1; }
+int  plat_midi_out_write(const uint8_t *buf, int len) {
+    if (!atomic_load(&usb_ready) || !g_plat_midout_class || !g_plat_vm) return -1;
+    JNIEnv *env=NULL;
+    if ((*g_plat_vm)->GetEnv(g_plat_vm,(void**)&env,JNI_VERSION_1_6)!=JNI_OK)
+        (*g_plat_vm)->AttachCurrentThread(g_plat_vm,&env,NULL);
+    jbyteArray a=(*env)->NewByteArray(env,len);
+    if (!a) return -1;
+    /* NewByteArray zero-fills; then copy */
+    (*env)->SetByteArrayRegion(env,a,0,len,(const jbyte*)buf);
+    (*env)->CallStaticVoidMethod(env,g_plat_midout_class,g_plat_midout_method,a,0,len);
+    (*env)->DeleteLocalRef(env,a);
+    return len;
+}
 void plat_midi_out_close(void) {}
 #elif defined(_WIN32)
 /* ---- MIDI: Windows (WinMM) ------------------------------------------------------- */

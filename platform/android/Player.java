@@ -22,7 +22,8 @@ public final class Player extends SDLActivity {
     private Presentation screen;
     private MidiManager midi;
     private MidiDevice device;
-    private MidiOutputPort port;
+    private MidiOutputPort port;      // device sends to us (input)
+    private static volatile MidiInputPort sInPort;   // we send to the device (LEDs / out)
     private int connecting=-1;
     private static final int REQ_PICK_FOLDER=401, REQ_ALL_FILES=402;
     /* Notify the C side that a real music folder path is ready (reached as a drop). */
@@ -30,6 +31,10 @@ public final class Player extends SDLActivity {
     private static native void allFilesGranted(boolean granted);
     private static native void midiInput(byte[] data,int offset,int count);
     private static native void midiReady(boolean ready);
+    /* C -> device (LED feedback, clock). Called off the UI thread. */
+    static void midiOutput(byte[] data,int offset,int count) {
+        if (sInPort!=null) try { sInPort.send(data,offset,count); } catch (IOException ignored) {}
+    }
     private final MidiReceiver receiver=new MidiReceiver() {
         @Override public synchronized void onSend(byte[] data,int offset,int count,long time) {
             midiInput(data,offset,count);
@@ -38,8 +43,9 @@ public final class Player extends SDLActivity {
     private void disconnect() {
         midiReady(false);
         if (port!=null) try { port.close(); } catch (IOException ignored) {}
+        if (sInPort!=null) try { sInPort.close(); } catch (IOException ignored) {}
         if (device!=null) try { device.close(); } catch (IOException ignored) {}
-        connecting=-1; port=null; device=null;
+        sInPort=null; connecting=-1; port=null; device=null;
     }
     private final MidiManager.DeviceCallback devices=new MidiManager.DeviceCallback() {
         @Override public void onDeviceAdded(MidiDeviceInfo info) {
@@ -53,6 +59,7 @@ public final class Player extends SDLActivity {
                 device=opened;
                 if (opened!=null) port=opened.openOutputPort(0);
                 if (port==null) { disconnect(); return; }
+                if (info.getInputPortCount()>0) sInPort=opened.openInputPort(0);
                 port.connect(receiver); midiReady(true);
             },new Handler(Looper.getMainLooper()));
         }

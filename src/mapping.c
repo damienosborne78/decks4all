@@ -111,6 +111,49 @@ void midi_clock_send_tick(double now) {
     if (g_mclk_out.next_pulse < now - 0.1) g_mclk_out.next_pulse = now;
 }
 
+/* ---- Mixtour LED feedback ----------------------------------------------------
+ * The Mixtour lights a button by receiving the SAME note it sends, back on its
+ * channel: note-on velocity>0 lights it, note-on velocity 0 (or note-off) turns
+ * it off.  We reflect deck A/B state so the hardware panel matches the screen.
+ * Open the out port as soon as the out write is possible (the Java bridge sets
+ * sInPort on device attach) and push a differential update --- only what changed,
+ * so we don't flood the USB pipe every frame. */
+static uint32_t g_led_last[NACT];
+void mapping_led_sync(double now) {
+    if (!mapping_midi_device()) return;               /* only when a controller is attached */
+    if (!g_mclk_out.open) midi_clock_send_open();     /* lazily open the shared out port */
+    if (!g_mclk_out.open) return;
+    Deck *da = &g_eng.deck[0], *db = &g_eng.deck[1];
+    /* (action, deck, note, channel) -- same notes/chans as the button map */
+    static const struct { int act; int deck; int num; int ch; } src[] = {
+        {ACT_A_PLAY,0,0,0},{ACT_B_PLAY,1,0,1},
+        {ACT_A_CUE, 0,1,0},{ACT_B_CUE, 1,1,1},
+        {ACT_A_SYNC,0,2,0},{ACT_B_SYNC,1,2,1},
+        {ACT_A_LOOP,0,3,0},{ACT_B_LOOP,1,3,1},
+        {ACT_A_PFL, 0,27,0},{ACT_B_PFL,1,27,1},
+        {ACT_HOT1,0,20,4},{ACT_HOT2,0,21,4},{ACT_HOT3,0,22,4},{ACT_HOT4,0,23,4},
+        {ACT_HOT5,0,24,4},{ACT_HOT6,0,25,4},{ACT_HOT7,0,26,4},{ACT_HOT8,0,27,4},
+        {ACT_B_HOT1,1,20,5},{ACT_B_HOT2,1,21,5},{ACT_B_HOT3,1,22,5},{ACT_B_HOT4,1,23,5},
+        {ACT_B_HOT5,1,24,5},{ACT_B_HOT6,1,25,5},{ACT_B_HOT7,1,26,5},{ACT_B_HOT8,1,27,5},
+    };
+    for (unsigned i = 0; i < sizeof src / sizeof src[0]; i++) {
+        Deck *d = src[i].deck ? db : da;
+        int on;
+        if (src[i].act == ACT_A_PLAY || src[i].act == ACT_B_PLAY)
+            on = d->playing && !d->cue_preview;
+        else if (src[i].act == ACT_A_LOOP || src[i].act == ACT_B_LOOP) on = d->loop_on;
+        else if (src[i].act == ACT_A_SYNC || src[i].act == ACT_B_SYNC) on = d->sync;
+        else if (src[i].act == ACT_A_PFL  || src[i].act == ACT_B_PFL)  on = g_eng.pfl[d->id];
+        else if (src[i].act == ACT_A_CUE  || src[i].act == ACT_B_CUE)  on = d->track ? 1 : 0;
+        else on = d->hotcue[src[i].num - 20] >= 0;      /* hot cue slot occupied */
+        if (on == (int)g_led_last[src[i].act]) continue; /* unchanged */
+        g_led_last[src[i].act] = (uint32_t)on;
+        uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, (uint8_t)(on ? 15 : 0) };
+        plat_midi_out_write(b, 3);
+    }
+    (void)now;
+}
+
 static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_JUMP_SMALL] = {"JUMP_SMALL","Beat jump size /2",0,0},
     [ACT_JUMP_BIG] = {"JUMP_BIG","Beat jump size x2",0,0},

@@ -821,6 +821,7 @@ int         mapping_assign_pad(int act, int layer, int btn, char *msg, size_t n)
 void        mapping_clear(int act, char *msg, size_t n);
 int         mapping_midi_poll(void);                      /* every frame; bytes handled */
 const char *mapping_midi_device(void);
+void    mapping_led_sync(double now);  /* Mixtour: push deck state to hardware LEDs */
 void        mapping_midi_learn(int act);                  /* -1 stops */
 int         mapping_midi_learning(void);
 void        midi_bind_text(const MidiBind *m, char *b, size_t n);

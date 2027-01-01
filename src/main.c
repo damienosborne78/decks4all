@@ -2877,6 +2877,7 @@ int main(int argc, char **argv) {
         gain_persist();
         browser_resort_when_analysed();
         if (mapping_midi_poll() > 0) g_last_input = now_seconds();
+        mapping_led_sync(now);              /* Mixtour: keep hardware LEDs mirrored to the decks */
         apply_pending_cues();
         editor_poll();
         const char *m = deck_message(); if (m) ui_toast("%s", m);

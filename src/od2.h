@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.17"
+#define OD2_VERSION "1.6.18"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -509,6 +509,7 @@ void    deck_play(Deck *d);
 void    deck_cue_down(Deck *d);
 void    deck_cue_up(Deck *d);
 void    deck_sync_toggle(Deck *d);
+void    deck_sync_retarget(int k);    /* before loading deck k, hand sync master to the playing deck */
 void    deck_sync_align_remote(void); /* CDJ-style snap when WiFi master changes */
 void    deck_loop_toggle(Deck *d);
 void    deck_loop_scale(Deck *d, float factor);

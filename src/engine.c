@@ -707,20 +707,54 @@ static void deck_render(Deck *d, float *o, int n) {
 
 static void jump_to(Deck *d, double pos);
 
+/* ---- Tempo Master (Traktor-style) ------------------------------------------
+ * One deck is the tempo/phase reference, the Tempo Master.  Every deck's SYNC
+ * is independent: several decks can be synced at once and each follows the
+ * Tempo Master (never one another).  In AUTO, the master is a deck that is
+ * actually playing: if only one deck plays it is the master; when both play we
+ * keep the current master; when none play there is no master and every synced
+ * deck just holds its tempo (a stopped, freshly loaded deck can never drag a
+ * playing deck).
+ * The audio thread owns tempo_master; the UI reads it under engine_lock. */
+static int tempo_master = -1;
+static int sync_pick_master(void) {
+    int p0 = g_eng.deck[0].playing, p1 = g_eng.deck[1].playing;
+    if (p0 && !p1) { tempo_master = 0; return 0; }
+    if (p1 && !p0) { tempo_master = 1; return 1; }
+    if (p0 && p1) { if (tempo_master != 0 && tempo_master != 1) tempo_master = 0; return tempo_master; }
+    tempo_master = -1; return -1;
+}
+/* Hand the master to the currently playing deck (called before a track load on
+ * deck k so a newly loaded, stopped track can never become the reference). */
+void deck_sync_retarget(int k) {
+    engine_lock();
+    sync_pick_master();
+    Deck *o = &g_eng.deck[!k];
+    if (o->playing) tempo_master = !k;    /* the other, playing deck leads */
+    engine_unlock();
+}
+
+/* The deck a synced deck should follow: the Tempo Master when one is set (a
+ * playing deck), else the other deck.  quantized play and the deck_sync snap
+ * use this so a loaded-but-stopped deck is never treated as the reference. */
+static Deck *sync_lead(const Deck *d) {
+    (void)d;
+    if (!layout_single_deck()) {
+        int m = sync_pick_master();
+        if (m >= 0) return &g_eng.deck[m];
+    }
+    return &g_eng.deck[!d->id];
+}
 static void sync_update(Deck *d, Deck *lead) {
     if (d->follow) return;                                /* deck_follow() sets tempo and pll */
-    /* If only ONE deck is playing, that deck is the tempo reference: a synced
-     * deck must follow it and must never be dragged down by a stopped master
-     * that just had a new track loaded.  The designated master only governs
-     * when both decks are playing (or neither). */
-    if (!layout_single_deck()) {
-        Deck *a = &g_eng.deck[0], *b = &g_eng.deck[1];
-        if (a->playing != b->playing)
-            lead = a->playing ? a : b;
-    }
     d->pll = 1.0;
     d->phase_err = 0;
     if (!d->sync || d->reverse || d->slipping) return;
+    /* A deck only follows a master that is actually playing.  Never let a
+     * freshly loaded, stopped deck drag the tempo of a playing synced deck:
+     * if the designated master isn't playing there is nothing to follow, so
+     * the synced deck simply holds its current tempo. */
+    if (!layout_single_deck() && !lead->playing) return;
     /* In single-deck mode only deck A follows the remote peer; a library
      * host rendering deck B in the background still syncs deck B to deck A
      * locally. So "remote" applies to deck 0, never to deck 1. */
@@ -960,8 +994,10 @@ void engine_render(float *out, int frames) {
                 sync_update(&g_eng.deck[1], &g_eng.deck[0]);
         }
         if (!layout_single_deck()) {
-            sync_update(&g_eng.deck[0], &g_eng.deck[1]);
-            sync_update(&g_eng.deck[1], &g_eng.deck[0]);
+            int m = sync_pick_master();                  /* AUTO: the playing deck is the master */
+            for (int k = 0; k < 2; k++)
+                if (k != m && m >= 0 && g_eng.deck[k].sync)
+                    sync_update(&g_eng.deck[k], &g_eng.deck[m]);
         }
         double phs[2];                                  /* beat phases at the sub-block start */
         for (int k = 0; k < 2; k++) phs[k] = deck_has_grid(&g_eng.deck[k]) ? deck_beat_phase(&g_eng.deck[k]) : -1e9;
@@ -970,7 +1006,7 @@ void engine_render(float *out, int frames) {
             if (k && layout_single_deck() && !serves_library() && !local_cue) break;
             double ph0 = phs[k];
             if (d->play_wait && !d->playing) {
-                double f = quant_start_frames(d, &g_eng.deck[!k], phs[k], phs[!k]);
+                double f = quant_start_frames(d, sync_lead(d), phs[k], phs[!k]);
                 int s = f < 0 ? 0 : (int)floor(f + 0.5);
                 if (s < n) {                            /* the beat lands in this sub-block */
                     d->play_wait = 0; d->playing = 1; d->declick = 0;
@@ -1517,7 +1553,7 @@ void deck_play(Deck *d) {
     else if (d->play_wait) d->play_wait = 0;            /* armed: pressing again cancels */
     else {
         if (!d->playing && d->track->total_frames > 0 && d->pos >= d->track->total_frames - 1) jump_to(d, d->cue);
-        const Deck *lead = &g_eng.deck[!d->id];
+        Deck *lead = sync_lead(d);
         if (!d->playing && g_eng.play_quant && d->sync && analysed(d->track) && (layout_single_deck() ? g_eng.peer_playing && g_eng.peer_bpm>0 : lead->playing && analysed(lead->track))) {
             d->play_wait = 1;                           /* starts on the lead's matching beat */
         } else {
@@ -1639,22 +1675,26 @@ void deck_sync_toggle(Deck *d) {
         else engine_unlock();
         msg("Beat sync %s",d->sync ? "ON" : "OFF"); return;
     }
-    Deck *o = &g_eng.deck[!d->id];
+    int m, inline_m;
     if (d->sync) { engine_lock(); d->sync = 0; d->pll = 1; engine_unlock(); msg("DECK %c: SYNC off", 'A' + d->id); return; }
-    if (!deck_has_grid(d) || !deck_has_grid(o)) { msg("SYNC needs both decks analysed"); return; }
     engine_lock();
-    o->sync = 0; o->pll = 1;
-    d->sync = 1;
-    /* match tempo now and snap the phase if it is clearly off */
-    double lead_bpm = o->track->bpm * (1 + o->tempo);
+    m = sync_pick_master();                  /* AUTO: the playing deck is the Tempo Master */
+    inline_m = m;
+    engine_unlock();
+    Deck *lead = (inline_m >= 0) ? &g_eng.deck[inline_m] : &g_eng.deck[!d->id];
+    if (!deck_has_grid(d) || (inline_m < 0 && !deck_has_grid(lead))) { msg("SYNC needs grid(s)"); return; }
+    engine_lock();
+    d->sync = 1; d->pll = 1;
+    /* match tempo now against the master; snap phase only if both are live */
+    double lead_bpm = lead->track->bpm * (1 + lead->tempo);
     double r = lead_bpm / d->track->bpm;
     double best = r;
     if (fabs(r * 2 - 1) < fabs(best - 1)) best = r * 2;
     if (fabs(r / 2 - 1) < fabs(best - 1)) best = r / 2;
     int out_of_range = fabs(best - 1) > d->range;
     d->tempo = best - 1 > d->range ? d->range : best - 1 < -d->range ? -d->range : best - 1;
-    if (best == r && d->playing && o->playing && !d->loop_on) {
-        double e = deck_beat_phase(o) - deck_beat_phase(d);
+    if (best == r && d->playing && lead->playing && !d->loop_on) {
+        double e = deck_beat_phase(lead) - deck_beat_phase(d);
         e -= floor(e + 0.5);
         if (fabs(e) > 0.06) jump_to(d, d->pos + e * beat_frames(d));
     }

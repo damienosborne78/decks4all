@@ -235,6 +235,10 @@ static void load_to(int k) {
     }
     Deck *d = &g_eng.deck[k];
     if (d->playing) { ui_toast("DECK %c is playing -- pause it to load", 'A' + k); return; }
+    /* Hand the sync master to the playing deck BEFORE the new track loads, so a
+     * freshly loaded, stopped track can never become the tempo reference and
+     * drag a synced playing deck down to its BPM. */
+    deck_sync_retarget(k);
     LibEntry *e = &g_lib.e[g_ui.sel];
     Track *t = track_load(e->path, g_eng.rate, g_cache, 1);
     deck_load(d, t);

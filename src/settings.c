@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-Settings g_set = { 0, 60, 600, 0, 1, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_HPF, FX_LPF } }, 0, 0,
+Settings g_set = { 0, 60, 600, 0, 0, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_HPF, FX_LPF } }, 0, 0,
                    OUT_STEREO, 0, 0, 80, 1, 0, 3, 0, "", "",   /* ..., hp_auto, sync ms, cue buffer ms, bpm_range */
                    1, -14, AGM_TOP30, 3, 18, 0, TRIM_PER_TRACK, 1, -14, 2, 6, 0, -2, 0, 0,
                    1, STEM_FADE_SHORT, 0,   /* stems: load, mute fade, keep mutes */
@@ -227,7 +227,12 @@ static void apply(int which) {
         d->range = g_set.range_pct / 100.0;
         if (d->tempo > d->range) d->tempo = d->range;
         if (d->tempo < -d->range) d->tempo = -d->range;
-        if (which == SET_KEYLOCK || which < 0) { engine_lock(); d->keylock = g_set.keylock_default; if (!d->keylock) d->key_shift=0; d->ws_active = 0; engine_unlock(); }
+        /* Key lock boots OFF every launch (engine_open seeds keylock=0).  The
+         * "key lock on new decks" preference is applied to the decks only when
+         * the user actively toggles it in Settings (SET_KEYLOCK) -- NOT on a
+         * cold config load, or a saved keylock_default=1 would re-enable it
+         * on every open.  A fresh start is always key-lock-off. */
+        if (which == SET_KEYLOCK) { engine_lock(); d->keylock = g_set.keylock_default; if (!d->keylock) d->key_shift=0; d->ws_active = 0; engine_unlock(); }
     }
     if (which == SET_ZOOM || which < 0) g_ui.zoom = (float)g_set.zoom_default;
 }

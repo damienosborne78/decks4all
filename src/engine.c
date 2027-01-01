@@ -1469,7 +1469,7 @@ int engine_open(int want_rate, int block, int offline) {
     for (int i = 0; i < WS_N; i++) g_win[i] = 0.5f - 0.5f * cosf(2 * (float)M_PI * i / WS_N);
     for (int k = 0; k < 2; k++) {
         Deck *d = &g_eng.deck[k];
-        d->id = k; d->volume = 0.f; d->range = 0.16; d->loop_beats = 4; d->keylock = 1;
+        d->id = k; d->volume = 0.f; d->range = 0.16; d->loop_beats = 4; d->keylock = 0;
         for (int b = 0; b < 3; b++) { d->eq[b] = 0.5f; d->eq_g[b] = 1.f; }
         d->pll = 1; d->declick = 1.f;
         for (int q = 0; q < NSTEMS; q++) { d->stem_vol[q] = 1.f; d->stem_g[q] = 1.f; }

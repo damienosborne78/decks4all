@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.19"
+#define OD2_VERSION "1.6.20"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------

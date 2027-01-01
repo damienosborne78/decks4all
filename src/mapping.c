@@ -152,6 +152,7 @@ void mapping_led_sync(double now) {
         {ACT_A_PLAY,0,0,0},{ACT_B_PLAY,1,0,1},
         {ACT_A_CUE, 0,1,0},{ACT_B_CUE, 1,1,1},
         {ACT_A_SYNC,0,2,0},{ACT_B_SYNC,1,2,1},
+        {ACT_A_KEYLOCK,0,0x29,0},{ACT_B_KEYLOCK,1,0x29,1},
         {ACT_A_LOOP,0,3,0},{ACT_B_LOOP,1,3,1},
         {ACT_A_PFL, 0,27,0},{ACT_B_PFL,1,27,1},
         {ACT_A_FX1,0,5,8},{ACT_B_FX1,1,5,9},              /* FX1 paddles (note 0x05) */
@@ -172,6 +173,8 @@ void mapping_led_sync(double now) {
             on = d->loop_on;
         else if (src[i].act == ACT_A_SYNC || src[i].act == ACT_B_SYNC)
             on = d->sync;
+        else if (src[i].act == ACT_A_KEYLOCK || src[i].act == ACT_B_KEYLOCK)
+            on = d->keylock;                                 /* SHIFT+SYNC slot: bright = key lock on */
         else if (src[i].act == ACT_A_PFL  || src[i].act == ACT_B_PFL)
             on = g_eng.pfl[d->id];
         else if (src[i].act == ACT_A_CUE  || src[i].act == ACT_B_CUE)
@@ -430,6 +433,10 @@ static void mixtour_midi_defaults(void) {
     g_midi_map[ACT_A_PLAY] = (MidiBind){1,0,0};      g_midi_map[ACT_B_PLAY] = (MidiBind){1,1,0};
     g_midi_map[ACT_A_CUE]  = (MidiBind){1,0,1};      g_midi_map[ACT_B_CUE]  = (MidiBind){1,1,1};
     g_midi_map[ACT_A_SYNC] = (MidiBind){1,0,2};      g_midi_map[ACT_B_SYNC] = (MidiBind){1,1,2};
+    /* SHIFT+SYNC = note 0x29 on the deck channel (captured on-device): a clean
+     * per-deck KEY LOCK toggle, no shift-latch needed.  The 0x29 note is what
+     * the Mixtour sends when SYNC is pressed while SHIFT is held. */
+    g_midi_map[ACT_A_KEYLOCK] = (MidiBind){1,0,0x29}; g_midi_map[ACT_B_KEYLOCK] = (MidiBind){1,1,0x29};
     g_midi_map[ACT_A_LOOP] = (MidiBind){1,0,3};      g_midi_map[ACT_B_LOOP] = (MidiBind){1,1,3};
     g_midi_map[ACT_A_JUMP_BACK] = (MidiBind){1,0,12}; g_midi_map[ACT_B_JUMP_BACK] = (MidiBind){1,1,12};
     g_midi_map[ACT_A_PITCH_DOWN] = (MidiBind){1,0,39}; g_midi_map[ACT_B_PITCH_DOWN] = (MidiBind){1,1,39};

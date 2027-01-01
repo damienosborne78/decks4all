@@ -142,10 +142,16 @@ static const uint8_t HOT_LED[8] = {
 static uint32_t g_led_last[NACT];                        /* per-ACT cache (transport) */
 static uint32_t g_pad_led[2][128];                       /* per-(ch,note) cache: both pad layers */
 static int      g_vu_last[2] = {-1, -1};                 /* VU meter CC cache (per deck, 5+1 segs) */
+static int g_led_seeded = 0;
 void mapping_led_sync(double now) {
     if (!mapping_midi_device()) return;               /* only when a controller is attached */
     if (!g_mclk_out.open) midi_clock_send_open();     /* lazily open the shared out port */
     if (!g_mclk_out.open) return;
+    if (!g_led_seeded) {                              /* force a full initial sync so off-by-default */
+        g_led_seeded = 1;                              /* states (keylock, play, etc.) are WRITTEN to the */
+        memset(g_led_last, 0xFF, sizeof g_led_last);   /* controller once, not skipped by the 0==0 cache */
+        memset(g_pad_led, 0xFF, sizeof g_pad_led);
+    }
     Deck *da = &g_eng.deck[0], *db = &g_eng.deck[1];
     /* (action, deck, note, channel) -- same notes/chans as the button map */
     static const struct { int act; int deck; int num; int ch; } src[] = {

@@ -31,6 +31,9 @@ MidiBind g_midi_map[NACT];
 float    g_midi_fx[2];
 int      g_midi_shift = 0;             /* Mixtour SHIFT latch: SHIFT+pad deletes the hot cue */
 static uint8_t g_midi_held[NACT];
+static int  g_fx_eng[2] = { 0, 0 };    /* per deck: +1 slot0 (FX1) / -1 slot1 (FX2) / 0 off */
+static float g_fx_dry = 1.f;           /* shared dry/wet amount 0..1, applied while FX engaged */
+static int  g_fx_active = 0;           /* most-recent paddle deck, for the shared param buttons */
 int map_single;
 static char g_path[1100];
 
@@ -145,6 +148,8 @@ void mapping_led_sync(double now) {
         {ACT_A_SYNC,0,2,0},{ACT_B_SYNC,1,2,1},
         {ACT_A_LOOP,0,3,0},{ACT_B_LOOP,1,3,1},
         {ACT_A_PFL, 0,27,0},{ACT_B_PFL,1,27,1},
+        {ACT_A_FX1,0,5,8},{ACT_B_FX1,1,5,9},              /* FX1 paddles (note 0x05) */
+        {ACT_A_FX2,0,0,8},{ACT_B_FX2,1,0,9},              /* FX2 paddles (note 0x00) */
         {ACT_HOT1,0,20,4},{ACT_HOT2,0,21,4},{ACT_HOT3,0,22,4},{ACT_HOT4,0,23,4},
         {ACT_HOT5,0,24,4},{ACT_HOT6,0,25,4},{ACT_HOT7,0,26,4},{ACT_HOT8,0,27,4},
         {ACT_B_HOT1,1,20,5},{ACT_B_HOT2,1,21,5},{ACT_B_HOT3,1,22,5},{ACT_B_HOT4,1,23,5},
@@ -165,6 +170,17 @@ void mapping_led_sync(double now) {
             on = g_eng.pfl[d->id];
         else if (src[i].act == ACT_A_CUE  || src[i].act == ACT_B_CUE)
             on = d->track ? 1 : 0;                              /* deck loaded */
+        else if (src[i].act == ACT_A_FX1  || src[i].act == ACT_B_FX1 ||
+                 src[i].act == ACT_A_FX2  || src[i].act == ACT_B_FX2) {
+            int fk = src[i].deck, fs = (src[i].act == ACT_A_FX1 || src[i].act == ACT_B_FX1) ? 0 : 1;
+            on = g_fx_eng[fk] == (fs ? -1 : +1);               /* paddle engaged? */
+            col = on ? 5 : 1;                                   /* blue: bright engaged, dim rest */
+            if (col == (uint8_t)g_led_last[src[i].act]) continue;
+            g_led_last[src[i].act] = (uint32_t)col;
+            uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, col };
+            plat_midi_out_write(b, 3);
+            continue;
+        }
         else {                                                  /* pads: colour per slot */
             on = (d->cues.mask >> slot) & 1;                    /* stored in the CueBank the pads write */
             col = on ? HOT_LED[slot] : HOT_EMPTY_LED;           /* its colour, or visible empty */
@@ -246,6 +262,13 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_A_FX_BANK_UP] = { "A_FX_BANK_UP", "Deck A  FX param +", 0, 0 },
     [ACT_B_FX_BANK_DN] = { "B_FX_BANK_DN", "Deck B  FX param -", 1, 0 },
     [ACT_B_FX_BANK_UP] = { "B_FX_BANK_UP", "Deck B  FX param +", 1, 0 },
+    [ACT_A_FX1] = { "A_FX1", "Deck A  FX1 paddle (engage)", 0, 0 },
+    [ACT_B_FX1] = { "B_FX1", "Deck B  FX1 paddle (engage)", 1, 0 },
+    [ACT_A_FX2] = { "A_FX2", "Deck A  FX2 paddle (engage)", 0, 0 },
+    [ACT_B_FX2] = { "B_FX2", "Deck B  FX2 paddle (engage)", 1, 0 },
+    [ACT_FX_DRY] = { "FX_DRY", "FX dry / wet (both decks)", -1, 1 },
+    [ACT_FX_PARAM_DN] = { "FX_PARAM_DN", "FX param ◀", -1, 0 },
+    [ACT_FX_PARAM_UP] = { "FX_PARAM_UP", "FX param ▶", -1, 0 },
     [ACT_A_FX_DRY] = { "A_FX_DRY", "Deck A  FX dry / wet", 0, 1 },
     [ACT_B_FX_DRY] = { "B_FX_DRY", "Deck B  FX dry / wet", 1, 1 },
     [ACT_A_LOAD] = { "A_LOAD", "Load selected track - Deck A", 0, 0 },
@@ -398,7 +421,14 @@ static void mixtour_midi_defaults(void) {
     g_midi_map[ACT_A_LOAD] = (MidiBind){1,4,10};      g_midi_map[ACT_B_LOAD] = (MidiBind){1,5,10};
     g_midi_map[ACT_A_FX_BANK_UP] = (MidiBind){1,8,12}; g_midi_map[ACT_A_FX_BANK_DN] = (MidiBind){1,8,11};
     g_midi_map[ACT_B_FX_BANK_UP] = (MidiBind){1,9,12}; g_midi_map[ACT_B_FX_BANK_DN] = (MidiBind){1,9,11};
-    g_midi_map[ACT_A_FX_DRY] = (MidiBind){2,8,9};     g_midi_map[ACT_B_FX_DRY] = (MidiBind){2,9,9};
+    /* physical FX section (djay factory map): per deck — FX1 paddle note 0x05,
+     * FX2 (SHIFT+paddle) note 0x00 on the deck's FX channel (8=A, 9=B); shared
+     * dry/wet = CC 0x02 and param ◀/▶ = notes 0x03/0x04, both on ch15. */
+    g_midi_map[ACT_A_FX1] = (MidiBind){1,8,5};    g_midi_map[ACT_B_FX1] = (MidiBind){1,9,5};
+    g_midi_map[ACT_A_FX2] = (MidiBind){1,8,0};    g_midi_map[ACT_B_FX2] = (MidiBind){1,9,0};
+    g_midi_map[ACT_FX_DRY] = (MidiBind){2,15,2};
+    g_midi_map[ACT_FX_PARAM_DN] = (MidiBind){1,15,3};
+    g_midi_map[ACT_FX_PARAM_UP] = (MidiBind){1,15,4};
     g_midi_map[ACT_HOT1] = (MidiBind){1,4,20};  g_midi_map[ACT_HOT2] = (MidiBind){1,4,21};
     g_midi_map[ACT_HOT3] = (MidiBind){1,4,22};  g_midi_map[ACT_HOT4] = (MidiBind){1,4,23};
     g_midi_map[ACT_HOT5] = (MidiBind){1,4,24};  g_midi_map[ACT_HOT6] = (MidiBind){1,4,25};
@@ -496,8 +526,29 @@ static void gain_step(int k, float step) {
     else ui_toast("DECK %c  GAIN %+.0f dB", 'A' + k, d->trim_db);
 }
 
+/* signed g_midi_fx: + amount -> slot0 (FX1), - amount -> slot1 (FX2).  The paddle
+ * chooses the slot (+/-1), the shared dry/wet knob scales it (0..1). */
+static void fx_recompute(int k) {
+    g_midi_fx[k] = g_fx_dry * g_fx_eng[k];
+}
 static void action_down(int a) {
     if (a == ACT_MIDI_SHIFT) { g_midi_shift = 1; return; }
+    if (a == ACT_A_FX1 || a == ACT_A_FX2 || a == ACT_B_FX1 || a == ACT_B_FX2) {
+        int k = (a == ACT_B_FX1 || a == ACT_B_FX2);
+        g_fx_eng[k] = (a == ACT_A_FX1 || a == ACT_B_FX1) ? +1 : -1;
+        g_fx_active = k;
+        fx_recompute(k);
+        return;
+    }
+    if (a == ACT_FX_PARAM_DN || a == ACT_FX_PARAM_UP) {
+        int k = g_fx_active, dir = (a == ACT_FX_PARAM_UP) ? 1 : -1;
+        int slot = g_fx_eng[k] < 0 ? 1 : 0;          /* cycle the active slot's type */
+        int *v = &g_set.fx[k][slot];
+        *v = (*v + dir + NFX) % NFX;
+        g_eng.fx_type[k][slot] = *v;
+        ui_toast("DECK %c FX%c: %s", 'A' + k, slot ? '2' : '1', FX_NAMES[*v]);
+        return;
+    }
     Deck *A = &g_eng.deck[0], *B = &g_eng.deck[1];
     if (remote_library_client()) {
         /* In double-deck multiplayer (mode 4), ACT_B_* commands target deck B
@@ -627,6 +678,10 @@ static void action_down(int a) {
 
 static void action_up(int a) {
     if (a == ACT_MIDI_SHIFT) { g_midi_shift = 0; return; }
+    if (a == ACT_A_FX1 || a == ACT_A_FX2 || a == ACT_B_FX1 || a == ACT_B_FX2) {
+        int k = (a == ACT_B_FX1 || a == ACT_B_FX2);
+        g_fx_eng[k] = 0; fx_recompute(k); return;
+    }
     if (remote_library_client() && (a == ACT_A_CUE || a == ACT_B_CUE)) {
         if (g_set.single==2 && !link_connected() && g_eng.deck[1].track) deck_cue_up(&g_eng.deck[1]);
         int cmd = LINK_CMD_CUE_UP;
@@ -707,6 +762,12 @@ static void action_value(int a, int v) {
     case ACT_BROWSE_SCROLL: {                     /* library rotary: 64 = centre, + = down, - = up */
         int d = v - 64;
         if (d) { g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; }
+        break;
+    }
+    case ACT_FX_DRY: {                              /* shared dry/wet, absolute 0-127 */
+        g_fx_dry = v / 127.f;
+        if (g_fx_eng[0]) fx_recompute(0);
+        if (g_fx_eng[1]) fx_recompute(1);
         break;
     }
     case ACT_A_FX_DRY: g_midi_fx[0] = (v - 64) / 63.f; break;   /* 64 = no fx, full = most fx */

@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.13"
+#define OD2_VERSION "1.6.14"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -806,6 +806,16 @@ enum {
     ACT_A_LOAD,               /* load the selected browse row onto deck A */
     ACT_B_LOAD,               /* load the selected browse row onto deck B */
     ACT_MIDI_SHIFT,           /* Mixtour SHIFT: latch, SHIFT+hotcue deletes it */
+    /* FX section, per deck (ch8 = deck A, ch9 = deck B) and the shared knob/buttons
+     * on ch15.  Paddles are the physical FX1 (note 0x05) and FX2 (note 0x00, SHIFT
+     * held); shared dry/wet knob = CC 0x02, param buttons = notes 0x03/0x04. */
+    ACT_A_FX1,                /* deck A: FX1 paddle — engage slot 0 while held */
+    ACT_B_FX1,                /* deck B: FX1 paddle */
+    ACT_A_FX2,                /* deck A: FX2 paddle — engage slot 1 while held */
+    ACT_B_FX2,                /* deck B: FX2 paddle */
+    ACT_FX_DRY,               /* shared dry/wet knob (both decks) */
+    ACT_FX_PARAM_DN,          /* shared FX param ◀ : cycle engaged slot's type */
+    ACT_FX_PARAM_UP,          /* shared FX param ▶ : cycle engaged slot's type */
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */

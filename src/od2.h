@@ -180,6 +180,7 @@ float   stems_mix_sample(const Track *t, int64_t frame, int ch);   /* unit level
 typedef struct Analyzer Analyzer;
 Analyzer *analyzer_new(int rate, Track *publish_to);   /* publish_to may be NULL */
 void      analyzer_feed(Analyzer *a, const int16_t *stereo, int frames);
+void      analyzer_set_range(Analyzer *a, int lo);     /* per-track BPM lower-bound override; 0 = use global */
 /* Finish: tempo, grid, cue. Returns 0 on success. Waveform written to out_wave
  * (malloc'd, NBANDS*ncols) when out_wave != NULL. */
 typedef struct {
@@ -649,7 +650,9 @@ void library_open(const char *root, const char *cache, int rate);
 void library_close(void);
 void library_reopen(const char *root);   /* browse another folder */
 void browser_load_deck(int k);           /* load the selected row onto deck k (0 A, 1 B) */
+void browser_press(int b);               /* browse keys; routes into an open dialog (encoder click picks its row) */
 void browser_enter(void);                /* MIDI browse push: open, or activate the row */
+void open_reanalyse(void);               /* SHIFT+browse encoder click: per-track BPM re-analysis menu */
 /* ---- lists (playlist.c): playlists, PREPARE, favorites ----------------------------
  * Every list is an M3U8 file in data/playlists/. PREPARE is Quick.m3u8 (the 1.5
  * Quick playlist). Favorites (folders and tracks) are data/favorites.txt. */
@@ -700,6 +703,8 @@ extern char g_lib_filter[64];
 void library_parent(const char *dir, char *out, size_t n);   /* "" at the top */
 void library_note(const char *path, const AnalysisResult *r);
 void library_set_grid(const char *path, double bpm, int user_grid);
+void library_reanalyse(const char *path, int lo);   /* single-track BPM re-analysis, per-track range override (0 = AUTO) */
+void library_reanalyse_folder(const char *dir, int lo);   /* every track in one folder, same override */
 void library_set_damaged(const char *path, int bad);      /* marks the browser row and remembers it */
 enum { SORT_NAME, SORT_TITLE, SORT_ARTIST, SORT_BPM, SORT_BPM_DESC, SORT_KEY, SORT_LENGTH, SORT_UNPLAYED, NSORT };
 extern const char *SORT_NAMES[NSORT];
@@ -802,6 +807,7 @@ enum {
     /* MIDI controller extras (Reloop Mixtour Pro): browser + load + FX bank */
     ACT_BROWSE_SCROLL,        /* continuous: browse encoder up/down */
     ACT_MASTER_TEMPO,         /* continuous: SHIFT+browse encoder = master tempo (Mixtour: CC ch15 n1) */
+    ACT_BROWSE_ANALYSE,       /* SHIFT+browse encoder CLICK: re-analyse selected track's BPM */
     ACT_A_FX_BANK_DN,         /* deck A: FX param - / previous bank */
     ACT_A_FX_BANK_UP,         /* deck A: FX param + / next bank */
     ACT_B_FX_BANK_DN,

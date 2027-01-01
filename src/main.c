@@ -186,7 +186,9 @@ static const char *TAB_NAMES[5] = { "FOLDERS", "FAVORITES", "PLAYLISTS", "PREPAR
 enum { MA_LOAD_A = 1, MA_LOAD_B, MA_FAV, MA_ADDPL, MA_PREP, MA_GRID, MA_SEARCH, MA_CLEAR_SEARCH, MA_SORT, MA_COLS,
        MA_REMOVE, MA_MOVE, MA_OPEN, MA_RENAME, MA_PL_UP, MA_PL_DOWN, MA_DUP, MA_EXPORT, MA_DELETE, MA_NEWPL,
        MA_CLEARPREP, MA_AUTOREMOVE, MA_HIST_SAVE, MA_ADDALL_PREP, MA_KEEP, MA_CONFIRM,
-       MA_PICK_NEW = 90, MA_PICK_PREP = 91, MA_PICK = 100, MA_SORTPICK = 400, MA_COL = 500 };
+       MA_PICK_NEW = 90, MA_PICK_PREP = 91, MA_PICK = 100, MA_SORTPICK = 400, MA_COL = 500,
+       MA_REANA_FOLDER = 720, MA_REANA = 700 };
+enum { MA_REANA_SEP = 719 };
 enum { KP_NEWPL = 1, KP_RENAME, KP_SEARCH };
 enum { CF_DELETE = 1, CF_CLEARPREP };
 
@@ -624,6 +626,40 @@ static void open_menu(void) {
     g_bd.open = BD_MENU;
 }
 
+/* Re-analyse BPM with a specific range, without touching the global Settings.
+ * Ranges mirror Settings (lo .. 2*lo): AUTO (0) or 60-120 .. 130-260.
+ * Opens per what is selected: a TRACK -> re-analyse just it; a FOLDER row (or
+ * no selection on a track list) -> the entries become folder-wide "all in this
+ * folder".  Each choice starts a background re-analysis (single track, or one
+ * worker scanning the whole folder). */
+void open_reanalyse(void) {
+    LibEntry *e = cur_row();
+    int istrack = e && e->kind == LIB_TRACK;
+    char t[176];
+    char dn[128]; const char *b = strrchr(g_lib.root[0] ? g_lib.root : "THIS FOLDER", '/');
+    snprintf(dn, sizeof dn, "%s", b && b[1] ? b + 1 : (g_lib.root[0] ? g_lib.root : "THIS FOLDER"));
+    snprintf(t, sizeof t, "RE-ANALYSE  \xC2\xB7  %.30s", istrack ? (e->title[0] ? e->title : e->rel) : dn);
+    bd_clear(t, istrack ? (e->title[0] ? e->artist : "this track") : "every track in this folder");
+    g_bd.open = BD_MENU;
+    if (istrack) { snprintf(g_bd_target, sizeof g_bd_target, "%s", e->path); g_bd_target_dir = 0; }
+    else g_bd_target[0] = 0;   /* folder mode: target is g_lib.root, resolved when chosen */
+    g_bd_target_dir = istrack ? 0 : 1;
+
+    const int ranges[][2] = { {60,120},{70,140},{80,160},{90,180},{100,200},{110,220},{120,240},{130,260} };
+    if (istrack) {
+        bd_add("THIS TRACK ONLY  (AUTO)", "best guess", MA_REANA + 0, BDF_GOOD);
+        for (int i = 0; i < 8; i++) {
+            char r[40]; snprintf(r, sizeof r, "THIS TRACK - FORCE %d - %d BPM", ranges[i][0], ranges[i][1]);
+            bd_add(r, NULL, MA_REANA + 1 + i, 0);
+        }
+    }
+    bd_add(istrack ? "--- WHOLE FOLDER ---" : "ALL IN THIS FOLDER  (AUTO)", NULL, MA_REANA_SEP, BDF_OFF);
+    for (int i = 0; i < 8; i++) {
+        char r[40]; snprintf(r, sizeof r, "ALL IN FOLDER - FORCE %d - %d BPM", ranges[i][0], ranges[i][1]);
+        bd_add(r, NULL, MA_REANA_FOLDER + i, 0);
+    }
+}
+
 static void add_target_to(const char *list) {
     const char *shown = strcmp(list, PREP_LIST) ? list : "PREPARE";
     if (g_bd_target_dir) {
@@ -707,6 +743,32 @@ static void run_act(int act) {
     if (act >= MA_PICK && act < MA_PICK + plist_count()) { bd_close(); add_target_to(plist_name(act - MA_PICK)); return; }
     bd_close();
     switch (act) {
+    case MA_REANA: case MA_REANA + 1: case MA_REANA + 2: case MA_REANA + 3:
+    case MA_REANA + 4: case MA_REANA + 5: case MA_REANA + 6: case MA_REANA + 7:
+    case MA_REANA + 8: {
+        /* single-track BPM re-analysis: AUTO (lo=0) or a forced one-octave range */
+        static const int los[9] = { 0, 60, 70, 80, 90, 100, 110, 120, 130 };
+        int lo = los[act - MA_REANA];
+        if (g_bd_target[0]) {
+            ui_toast(lo ? "RE-ANALYSING %d - %d BPM" : "RE-ANALYSING (AUTO)", lo, 2 * lo);
+            library_reanalyse(g_bd_target, lo);
+            g_bd_target[0] = 0;
+        }
+        break;
+    }
+    case MA_REANA_FOLDER: case MA_REANA_FOLDER + 1: case MA_REANA_FOLDER + 2:
+    case MA_REANA_FOLDER + 3: case MA_REANA_FOLDER + 4: case MA_REANA_FOLDER + 5:
+    case MA_REANA_FOLDER + 6: case MA_REANA_FOLDER + 7: {
+        /* "all in this folder": re-analyse every track in the current folder */
+        static const int flos[8] = { 60, 70, 80, 90, 100, 110, 120, 130 };
+        int lo = flos[act - MA_REANA_FOLDER];
+        const char *dir = g_ui.browser && g_lib.root[0] ? g_lib.root : NULL;
+        if (dir) {
+            ui_toast("RE-ANALYSING %d - %d BPM  (folder)", lo, 2 * lo);
+            library_reanalyse_folder(dir, lo);
+        } else ui_toast("NO FOLDER TO RE-ANALYSE");
+        break;
+    }
     case MA_PICK_NEW: open_keyboard(KP_NEWPL, NULL); break;
     case MA_PICK_PREP: add_target_to(PREP_LIST); break;
     case MA_LOAD_A: load_to(0); break;
@@ -846,7 +908,7 @@ static void dlg_press(int b) {
     }
 }
 
-static void browser_press(int b) {
+void browser_press(int b) {
     if (remote_library_client()) {
         int n=link_remote_library_count();
         if (b == B_START) g_ui.browser = 0;

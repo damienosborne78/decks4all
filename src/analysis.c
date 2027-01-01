@@ -80,8 +80,11 @@ struct Analyzer {
     double  ld_len, ld_acc, ld_sum; int ld_n;
     FVec    ld;
     int     peak;                /* |sample| max, int16 units */
+    int     lo_override;         /* per-track BPM lower-bound: 0 = use global g_bpm_lo */
     KeyDet *kd;
 };
+
+void analyzer_set_range(Analyzer *a, int lo) { a->lo_override = lo; }
 
 /* BS.1770 K-weighting for any sample rate (the standard 48 kHz filters
  * re-derived from their analog prototypes, as libebur128 does) */
@@ -636,8 +639,8 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
         int f = 0; for (int q = 1; q < nf; q++) if (fam_s[q] > fam_s[f]) f = q;
         if (getenv("OD2_DEBUG_TEMPO")) for (int q = 0; q < nf; q++) fprintf(stderr, "  family %.2f score %.3f%s\n", fam_b[q], fam_s[q], q == f ? " *" : "");
         bb = refine_t(o, n, fam_b[f], 0.006, NULL);
-        int lo = atomic_load(&g_bpm_lo);
-        if (lo > 0) {                                   /* a range chosen in Settings: put it there */
+        int lo = a->lo_override ? a->lo_override : (int)atomic_load(&g_bpm_lo);
+        if (lo > 0) {                                   /* a range chosen in Settings (or a per-track override): put it there */
             double b0 = bb;
             while (bb < lo) bb *= 2;
             while (bb >= 2 * lo) bb /= 2;
@@ -723,12 +726,12 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
     }
     /* whole numbers first (see whole_bpm) */
     if (have_fine) {
-        double w = whole_bpm(flog, fn, o, n, fb, r->duration, atomic_load(&g_bpm_lo));
+        double w = whole_bpm(flog, fn, o, n, fb, r->duration, a->lo_override ? a->lo_override : (int)atomic_load(&g_bpm_lo));
         if (w != fb) { fb = w; fs = fold_score(o, n, 60 * ENV_RATE / fb, 64, NULL); }
     }
 
     /* Refinement may have crossed the exact edge of a selected octave. */
-    int range = atomic_load(&g_bpm_lo);
+    int range = a->lo_override ? a->lo_override : (int)atomic_load(&g_bpm_lo);
     if (range > 0) {
         while (fb < range) fb *= 2;
         while (fb >= 2*range) fb /= 2;

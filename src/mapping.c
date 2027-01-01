@@ -303,6 +303,7 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_B_PITCH_UP] = {"B_PITCH_UP","Deck B  tempo +",1,0},
     [ACT_BROWSE_SCROLL] = { "BROWSE_SCROLL", "Browse encoder scroll", -1, 1 },
     [ACT_MASTER_TEMPO]  = { "MASTER_TEMPO", "SHIFT+browse encoder: master tempo", -1, 1 },
+    [ACT_BROWSE_ANALYSE]= { "BROWSE_ANALYSE", "SHIFT+browse encoder CLICK: reanalyse selected track BPM", -1, 0 },
     [ACT_A_FX_BANK_DN] = { "A_FX_BANK_DN", "Deck A  FX param -", 0, 0 },
     [ACT_A_FX_BANK_UP] = { "A_FX_BANK_UP", "Deck A  FX param +", 0, 0 },
     [ACT_B_FX_BANK_DN] = { "B_FX_BANK_DN", "Deck B  FX param -", 1, 0 },
@@ -468,6 +469,12 @@ static void mixtour_midi_defaults(void) {
     g_midi_map[ACT_BROWSER] = (MidiBind){1,15,6};
     g_midi_map[ACT_BROWSE_SCROLL] = (MidiBind){2,15,0};   /* browse rotary, no SHIFT (0 = scroll) */
     g_midi_map[ACT_MASTER_TEMPO]  = (MidiBind){2,15,1};   /* SHIFT+encoder: the Mixtour bakes SHIFT into the CC note (n0 plain -> n1 shifted), so this note IS the SHIFT+browse rotary = MASTER TEMPO */
+    /* SHIFT+browse encoder CLICK.  Unlike the rotary (which bakes SHIFT into a
+     * different CC note), the encoder's push sends the SAME note 0x07 whether or
+     * not SHIFT is held (captured on-device), and the SHIFT button arrives as a
+     * separate ch15 n00 event BEFORE the click.  So bind the click note here and
+     * gate the action on the g_midi_shift latch inside run_act. */
+    g_midi_map[ACT_BROWSE_ANALYSE] = (MidiBind){1,15,0x07};
     g_midi_map[ACT_A_LOAD] = (MidiBind){1,4,10};      g_midi_map[ACT_B_LOAD] = (MidiBind){1,5,10};
     g_midi_map[ACT_A_FX_BANK_UP] = (MidiBind){1,8,12}; g_midi_map[ACT_A_FX_BANK_DN] = (MidiBind){1,8,11};
     g_midi_map[ACT_B_FX_BANK_UP] = (MidiBind){1,9,12}; g_midi_map[ACT_B_FX_BANK_DN] = (MidiBind){1,9,11};
@@ -719,6 +726,10 @@ static void action_down(int a) {
     case ACT_ZOOM_OUT: zoom_step(+1); break;
     case ACT_QUANTIZE: g_eng.quantize = !g_eng.quantize; g_set.quantize = g_eng.quantize; ui_toast("QUANTIZE %s", g_eng.quantize ? "ON" : "OFF"); break;
     case ACT_BROWSER: browser_enter(); break;   /* open, or activate the selected row */
+    case ACT_BROWSE_ANALYSE:      /* browse encoder CLICK: menul = pick its row; SHIFT+click = re-analyse selected track */
+        if (g_bd.open) browser_press(B_A);                 /* a menu is up: the click selects that row */
+        else if (g_midi_shift && g_ui.browser && !g_ui.settings && !g_ed.open) open_reanalyse();
+        break;
     case ACT_MASTER_UP: case ACT_MASTER_DOWN: case ACT_MASTER_RESET:
         master_manual(a == ACT_MASTER_RESET ? 0 : roundf(g_eng.master_db) + (a == ACT_MASTER_UP ? 1 : -1));
         g_set.headroom_db = (int)lroundf(g_eng.master_db);
@@ -814,18 +825,30 @@ static void action_value(int a, int v) {
     case ACT_CUE_VOL: g_eng.cue_level = x; g_set.cue_level = (int)lroundf(x * 100); break;
     case ACT_BROWSE_SCROLL: {                     /* library rotary: 64 = centre, + = down, - = up */
         int d = v - 64;
-        if (d) { g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; }
-        break;
-    }
-    case ACT_MASTER_TEMPO: {                      /* SHIFT+browse encoder = MASTER TEMPO (the Mixtour
-                                                     encodes SHIFT into a separate note, CC ch15 n1).
-                                                     Only on the main deck page; in browse it's a no-op. */
-        if (!g_ui.browser) {
-            int d = v - 64;                       /* + = down, - = up */
-            if (d) master_tempo_nudge_bpm(d < 0 ? -0.5 : 0.5);   /* mirrored to match the controller's physical left/right */
+        if (g_bd.open) {                          /* a menu / dialog is up: the ring drives ITS selection */
+            if (d > 0) browser_press(B_DOWN); else if (d < 0) browser_press(B_UP);
+        } else if (!g_ui.browser && d) {          /* main decks page: turn the ring either way -> enter browse */
+            browser_enter();
+        } else {
+            if (d) { g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; }
         }
         break;
     }
+    case ACT_MASTER_TEMPO: {                      /* SHIFT+browse encoder = MASTER TEMPO (the Mixtour
+                                                        * encodes SHIFT into a separate note, CC ch15 n1).
+                                                        * Main decks page: nudge the Tempo Master BPM.
+                                                        * In browse: SHIFT+turn the SAME ring exits back to
+                                                        * the decks page. */
+            int d = v - 64;
+            if (g_bd.open) {                          /* a dialog is up: treat as closing it */
+                if (d) browser_press(B_B);
+            } else if (g_ui.browser) {                /* in browse: SHIFT+turn left/right -> back to decks */
+                if (d) g_ui.browser = 0;
+            } else if (d) {
+                master_tempo_nudge_bpm(d < 0 ? -0.5 : 0.5);   /* mirrored to match the controller's physical left/right */
+            }
+            break;
+        }
     case ACT_FX_DRY: {                              /* shared dry/wet, absolute 0-127 */
         g_fx_dry = v / 127.f;
         if (g_fx_eng[0]) fx_recompute(0);

@@ -190,6 +190,86 @@ static void check_only(const char *path) {
     decoder_close(dec);
 }
 
+/* Decode one file and run the analyser to completion; publish the result to
+ * the library row (and the analysis cache).  lo_override = a per-track BPM
+ * lower-bound forced into this ONE analysis without changing the global
+ * setting (0 = use the global / AUTO).  Writes the row under the lib mutex. */
+static void analyse_one(const char *path, const char *rel, int lo_override) {
+    double t0 = now_seconds();
+    AnalysisResult r; memset(&r, 0, sizeof r);
+    Decoder *dec = decoder_open(path, g_lib.rate);
+    if (!dec) { library_set_damaged(path, 1); library_note(path, &r); return; }
+    Analyzer *an = analyzer_new(g_lib.rate, NULL);
+    if (lo_override > 0) analyzer_set_range(an, lo_override);
+    int16_t buf[4096 * 2];
+    int n, aborted = 0;
+    while ((n = decoder_read(dec, buf, 4096)) > 0) {
+        analyzer_feed(an, buf, n);
+        if (atomic_load(&g_lib.stop)) { aborted = 1; break; }
+        while (atomic_load(&g_loaders) > 0 && !atomic_load(&g_lib.stop)) SDL_Delay(100);
+    }
+    if (!aborted) library_set_damaged(path, decoder_damaged(dec));
+    decoder_close(dec);
+    if (!aborted) {
+        int ok = analyzer_finish(an, &r) == 0;
+        if (ok) { cache_save(g_lib.cache, path, &r); grid_apply_override(g_lib.cache, path, &r); }
+        if (!ok) r.bpm = 0;
+        library_note(path, &r);
+        if (lo_override > 0) od2_log("library: %s -> %.2f BPM override<%d> (%.1f s)", rel, r.bpm, lo_override, now_seconds() - t0);
+        else od2_log("library: %s -> %.2f BPM (%.1f s)", rel, r.bpm, now_seconds() - t0);
+        free(r.wave);
+    }
+    analyzer_free(an);
+}
+
+/* Single-track re-analysis with a forced BPM range (lo = lower bound, 0 = AUTO),
+ * without touching the global analysis settings.  Runs off the UI thread so the
+ * decode + analysis never freezes the app. */
+static int reanalyse_thread(void *p) {
+    char path[1024]; char rel[512]; int lo;
+    { char **f = (char **)p; snprintf(path, sizeof path, "%s", f[0]);
+      snprintf(rel, sizeof rel, "%s", f[1] ? f[1] : ""); lo = (int)(intptr_t)f[2]; free(f[0]); free(f[1]); free(f); }
+    while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
+    analyse_one(path, rel, lo);
+    return 0;
+}
+void library_reanalyse(const char *path, int lo) {
+    if (!g_lib.mu) return;
+    char **f = malloc(3 * sizeof(char *));
+    f[0] = strdup(path);
+    f[1] = NULL;
+    f[2] = (char *)(intptr_t)lo;
+    for (int i = 0; i < g_lib.n; i++)
+        if (!strcmp(g_lib.e[i].path, path)) { f[1] = strdup(g_lib.e[i].rel); break; }
+    SDL_CreateThread(reanalyse_thread, "d4a-reanalyse", f);
+}
+
+/* Re-analyse EVERY track in a folder (not its sub-folders) with a forced BPM
+ * range.  ONE background thread decodes the folder so a large library spawns
+ * a single worker, not a thread flood; each track's result lands in place. */
+typedef struct { char dir[1024]; int lo; } ReanaFolder;
+static int reanalyse_folder_thread(void *p) {
+    ReanaFolder *rf = (ReanaFolder *)p;
+    char dir[1024]; int lo = rf->lo;
+    snprintf(dir, sizeof dir, "%s", rf->dir); free(rf);
+    char **paths = NULL;
+    int n = library_folder_tracks(dir, &paths);
+    for (int i = 0; i < n; i++) {
+        while ((atomic_load(&g_loaders) > 0 || atomic_load(&g_lib.pause)) && !atomic_load(&g_lib.stop)) SDL_Delay(200);
+        if (atomic_load(&g_lib.stop)) break;
+        char rel[512]; const char *b = strrchr(paths[i], '/'); snprintf(rel, sizeof rel, "%s", b ? b + 1 : paths[i]);
+        analyse_one(paths[i], rel, lo);
+    }
+    list_free(paths, n);
+    return 0;
+}
+void library_reanalyse_folder(const char *dir, int lo) {
+    if (!g_lib.mu || !dir || !dir[0]) return;
+    ReanaFolder *rf = malloc(sizeof *rf);
+    snprintf(rf->dir, sizeof rf->dir, "%s", dir); rf->lo = lo;
+    SDL_CreateThread(reanalyse_folder_thread, "d4a-reana-folder", rf);
+}
+
 /* Background analysis. The browser may re-sort g_lib.e at any time (under
  * the mutex), so the worker never keeps an index: each round it picks the
  * first pending track under the mutex, copies its path and marks it busy. */

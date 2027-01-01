@@ -1522,15 +1522,38 @@ static void overview_seek(int k, double len, int x) {
 static int bs_finger;
 static SDL_TouchID bs_touch;
 static float bs_last_y, bs_acc;
+/* A touch in the browser is deferred: touching down never selects a row. The
+ * row action fires only on a clean tap -- finger up having moved less than
+ * TAP_PX, ~2/3 of a row -- so a vertical swipe can scroll freely without the
+ * synthetic tap-click grabbing the track you were scrolling past. */
+#define BS_TAP_PX 20
+static int bs_pen;                /* a deferred row-tap is awaiting finger-up */
+static int bs_px, bs_py;          /* its down position, in screen pixels */
+static float bs_tot;              /* total travel since down, px */
+static int bs_selfire;            /* row hit at down: delay until finger-up */
 static void browse_swipe(const SDL_TouchFingerEvent *e) {
     if (e->type == SDL_FINGERDOWN) {
         bs_finger = 1; bs_touch = e->touchId; bs_last_y = e->y; bs_acc = 0;
+        int ar; int row = ui_browser_hit((int)(e->x * SCREEN_W), (int)(e->y * SCREEN_H), &ar) == HIT_ROW;
+        bs_pen = 1; bs_selfire = row;
+        bs_px = (int)(e->x * SCREEN_W); bs_py = (int)(e->y * SCREEN_H); bs_tot = 0;
         return;
     }
     if (!bs_finger || bs_touch != e->touchId) return;
-    if (e->type == SDL_FINGERUP) { bs_finger = 0; return; }
+    if (e->type == SDL_FINGERUP) {
+        bs_finger = 0;
+        /* only a row's tap is deferred here -- other hits (close, tabs, side,
+         * dialogs) still act on MOUSEBUTTONDOWN above, so don't double-fire */
+        if (bs_pen && bs_selfire && bs_tot < BS_TAP_PX && g_ui.browser && !g_ui.settings && !g_ed.open)
+            browser_click(bs_px, bs_py, 1, 1);          /* a real tap selects/loads */
+        bs_pen = 0;
+        return;
+    }
     if (g_ui.settings || g_ed.open || g_bd.open || g_bd.move >= 0) return;
-    float dy = (e->y - bs_last_y) * SCREEN_H; bs_last_y = e->y;
+    float dy = (e->y - bs_last_y) * SCREEN_H;
+    bs_tot += fabsf(dy);
+    if (bs_tot >= BS_TAP_PX) bs_pen = 0;                /* this touch became a swipe: no tap */
+    bs_last_y = e->y;
     int rh = ui_browse_row_px(); if (rh <= 0) return;
     bs_acc += dy;
     int bn = remote_library_client() ? link_remote_library_count() : g_lib.n;
@@ -2733,7 +2756,18 @@ int main(int argc, char **argv) {
                             editor_hotcue(slot);
                         }
                     } else if (((!second && g_ui.browser) || (second && g_set.dual==2)) && !g_ed.open && down) {
-                        browser_click(x, y, 1, e.button.clicks);
+                        /* On Android a finger also arrives as this synthetic
+                         * mouse click (which == SDL_TOUCH_MOUSEID). On the main
+                         * browse page a row tap is handled on finger-up by
+                         * browse_swipe, so a swipe can scroll without grabbing
+                         * a track -- don't fire the row action here twice (or
+                         * on touch-down before the swipe is known). A real
+                         * mouse (different `which`) still selects immediately.
+                         * Everything else -- close, tabs, side bar, dialogs --
+                         * acts here right away either way. */
+                        int _row_arg;
+                        int synth_row = !second && e.button.which == SDL_TOUCH_MOUSEID && ui_browser_hit(x, y, &_row_arg) == HIT_ROW;
+                        if (!synth_row) browser_click(x, y, 1, e.button.clicks);
                     } else player_click(x,y,down);
                     ui_screen(0);
                     g_last_input = now_seconds();

@@ -141,6 +141,7 @@ static const uint8_t HOT_LED[8] = {
 #define HOT_EMPTY_LED 3                                  /* visible dim blue (ambient) */
 static uint32_t g_led_last[NACT];                        /* per-ACT cache (transport) */
 static uint32_t g_pad_led[2][128];                       /* per-(ch,note) cache: both pad layers */
+static int      g_vu_last[2] = {-1, -1};                 /* VU meter CC cache (per deck, 5+1 segs) */
 void mapping_led_sync(double now) {
     if (!mapping_midi_device()) return;               /* only when a controller is attached */
     if (!g_mclk_out.open) midi_clock_send_open();     /* lazily open the shared out port */
@@ -213,6 +214,35 @@ void mapping_led_sync(double now) {
         uint8_t b[3] = { (uint8_t)(0x90 | src[i].ch), (uint8_t)src[i].num, col };
         plat_midi_out_write(b, 3);
     }
+    /* VU meters: CC 0x1F on the deck's channel (0xB0 deck A, 0xB1 deck B),
+     * value 0-5 = green segments lit, 6 = red top (clip).  Fed by g_ui.vu_pre[k]
+     * (continuous() updates it before we run).  DJ meters are dB-scaled, not
+     * linear: convert the linear
+     * amplitude to dBFS and light one 8 dB green segment per 40 dB below
+     * full-scale, so a quiet/mid track drives the meter the way a hardware
+     * VU does instead of sitting at the bottom from a linear 0..1 readout.
+     * Red (6) = red clip segment, lit at 0 dBFS.  Uses the PRE-FADER level
+     * (g_ui.vu_pre: after gain/EQ/FX, before the channel fader + crossfader),
+     * so the deck reads full strength regardless of channel/crossfader position.
+     * Differential per deck so a steady level doesn't flood the USB pipe. */
+    for (int k = 0; k < 2; k++) {
+        float v = g_ui.vu_pre[k];
+        int seg = 0;
+        if (v > 0.00001f) {
+            float db = 20.f * log10f(v);              /* linear amp -> dBFS */
+            if (db >= -1.f)        seg = 6;           /* red clip at ~0 dB */
+            else if (db >= -9.f)   seg = 5;
+            else if (db >= -17.f)  seg = 4;
+            else if (db >= -25.f)  seg = 3;
+            else if (db >= -33.f)  seg = 2;
+            else if (db >= -41.f)  seg = 1;
+            else                   seg = 0;
+        }
+        if (seg == g_vu_last[k]) continue;
+        g_vu_last[k] = seg;
+        uint8_t b[3] = { (uint8_t)(0xB0 + k), 0x1F, (uint8_t)seg };
+        plat_midi_out_write(b, 3);
+    }
     (void)now;
 }
 
@@ -263,6 +293,7 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_B_PITCH_DOWN] = {"B_PITCH_DOWN","Deck B  tempo -",1,0},
     [ACT_B_PITCH_UP] = {"B_PITCH_UP","Deck B  tempo +",1,0},
     [ACT_BROWSE_SCROLL] = { "BROWSE_SCROLL", "Browse encoder scroll", -1, 1 },
+    [ACT_MASTER_TEMPO]  = { "MASTER_TEMPO", "SHIFT+browse encoder: master tempo", -1, 1 },
     [ACT_A_FX_BANK_DN] = { "A_FX_BANK_DN", "Deck A  FX param -", 0, 0 },
     [ACT_A_FX_BANK_UP] = { "A_FX_BANK_UP", "Deck A  FX param +", 0, 0 },
     [ACT_B_FX_BANK_DN] = { "B_FX_BANK_DN", "Deck B  FX param -", 1, 0 },
@@ -422,7 +453,8 @@ static void mixtour_midi_defaults(void) {
      *   load deck A=note10 ch4, deck B=note10 ch5,  FX param=CC2 (shared),
      *   FX1 bank prev/next=note11/12, FX2 prev/next=note13/14 (ch8 deck A, ch9 B) */
     g_midi_map[ACT_BROWSER] = (MidiBind){1,15,6};
-    g_midi_map[ACT_BROWSE_SCROLL] = (MidiBind){2,15,0};
+    g_midi_map[ACT_BROWSE_SCROLL] = (MidiBind){2,15,0};   /* browse rotary, no SHIFT (0 = scroll) */
+    g_midi_map[ACT_MASTER_TEMPO]  = (MidiBind){2,15,1};   /* SHIFT+encoder: the Mixtour bakes SHIFT into the CC note (n0 plain -> n1 shifted), so this note IS the SHIFT+browse rotary = MASTER TEMPO */
     g_midi_map[ACT_A_LOAD] = (MidiBind){1,4,10};      g_midi_map[ACT_B_LOAD] = (MidiBind){1,5,10};
     g_midi_map[ACT_A_FX_BANK_UP] = (MidiBind){1,8,12}; g_midi_map[ACT_A_FX_BANK_DN] = (MidiBind){1,8,11};
     g_midi_map[ACT_B_FX_BANK_UP] = (MidiBind){1,9,12}; g_midi_map[ACT_B_FX_BANK_DN] = (MidiBind){1,9,11};
@@ -770,6 +802,15 @@ static void action_value(int a, int v) {
     case ACT_BROWSE_SCROLL: {                     /* library rotary: 64 = centre, + = down, - = up */
         int d = v - 64;
         if (d) { g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; }
+        break;
+    }
+    case ACT_MASTER_TEMPO: {                      /* SHIFT+browse encoder = MASTER TEMPO (the Mixtour
+                                                     encodes SHIFT into a separate note, CC ch15 n1).
+                                                     Only on the main deck page; in browse it's a no-op. */
+        if (!g_ui.browser) {
+            int d = v - 64;                       /* + = down, - = up */
+            if (d) master_tempo_nudge_bpm(d < 0 ? -0.5 : 0.5);   /* mirrored to match the controller's physical left/right */
+        }
         break;
     }
     case ACT_FX_DRY: {                              /* shared dry/wet, absolute 0-127 */

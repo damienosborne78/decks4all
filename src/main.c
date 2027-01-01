@@ -59,11 +59,22 @@ static void pace_until(double deadline) {
         return;
     }
 }
+static FILE *g_log_f;
 void od2_log(const char *fmt, ...) {
+#ifdef __ANDROID__
+    if (!g_log_f) {
+        const char *ext = SDL_AndroidGetExternalStoragePath();
+        char p[512];
+        if (ext) snprintf(p, sizeof p, "%s/decks4all.log", ext);
+        g_log_f = p[0] ? fopen(p, "a") : 0;
+    }
+#endif
     va_list ap; va_start(ap, fmt);
-    fprintf(stderr, "[%8.2f] ", now_seconds());
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
+    FILE *d = g_log_f ? g_log_f : stderr;
+    fprintf(d, "[%8.2f] ", now_seconds());
+    vfprintf(d, fmt, ap);
+    fputc('\n', d);
+    if (g_log_f) fflush(g_log_f);
     va_end(ap);
 }
 
@@ -209,7 +220,16 @@ void browser_load_deck(int k) { load_to(k); }
  * row -- a folder (or the LIB_UP parent row) opens inside it, i.e. pressing over
  * "up a folder" climbs back up; a track is loaded like a LOAD button. */
 void browser_enter(void) {
-    if (!g_ui.browser) { g_ui.browser = 1; if (g_lib.n > 1 && g_lib.e[0].kind == LIB_UP) g_ui.sel = 1; return; }
+    if (!g_ui.browser) {
+        g_ui.browser = 1;
+        /* Remember where we were: the selection survives a track load (load_to
+         * keeps g_ui.sel), so reopening must NOT dump us back to the top.  Only
+         * snap off the "up a folder" pseudo-row when the kept row is missing or
+         * still sat on that pseudo-row (fresh entrance). */
+        if (g_ui.sel < 0 || g_ui.sel >= g_lib.n || (g_lib.n && g_lib.e[g_ui.sel].kind == LIB_UP))
+            g_ui.sel = (g_lib.n > 1 && g_lib.e[0].kind == LIB_UP) ? 1 : (g_lib.n ? 0 : 0);
+        return;
+    }
     if (remote_library_client()) {
         int n = link_remote_library_count();
         if (g_ui.sel >= 0 && g_ui.sel < n) link_remote_library_request(g_ui.sel, assigned_deck_b());
@@ -1759,6 +1779,8 @@ static void continuous(float dt) {
         /* VU decay */
         float v = d->vu; d->vu = 0;
         g_ui.vu[k] = fmaxf(v, g_ui.vu[k] * powf(0.05f, dt));
+        float vp = d->vu_pre; d->vu_pre = 0;
+        g_ui.vu_pre[k] = fmaxf(vp, g_ui.vu_pre[k] * powf(0.05f, dt));
     }
     if (g_ed.open && !g_ui.settings) {
         for (int b = 0; b < B_COUNT && (!remote_library_client() || local_grid_preview); b++) {

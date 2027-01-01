@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.18"
+#define OD2_VERSION "1.6.19"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -377,6 +377,7 @@ typedef struct Deck {
     Wsola   ws;
     int     ws_active;
     float   vu;                   /* peak since the UI last read it */
+    float   vu_pre;               /* pre-fader peak (after gain/EQ/FX, before channel fader + crossfader) */
     float   declick;              /* short fade after a jump */
     double  cur_speed;            /* source frames per output frame, 0 when still */
 
@@ -516,6 +517,7 @@ void    deck_loop_scale(Deck *d, float factor);
 void    deck_keylock_toggle(Deck *d);
 void    deck_tempo_nudge(Deck *d, double delta);    /* user tempo change */
 void    deck_tempo_reset(Deck *d);
+void    master_tempo_nudge_bpm(double bpm_delta);   /* SHIFT+browse encoder: move Tempo Master BPM by a step */
 void    deck_beat_jump(Deck *d, double beats);
 void    deck_seek_seconds(Deck *d, double s);
 /* A client's copy of the track on the host's deck: play it where the host is
@@ -799,6 +801,7 @@ enum {
     ACT_MIX_MODE,
     /* MIDI controller extras (Reloop Mixtour Pro): browser + load + FX bank */
     ACT_BROWSE_SCROLL,        /* continuous: browse encoder up/down */
+    ACT_MASTER_TEMPO,         /* continuous: SHIFT+browse encoder = master tempo (Mixtour: CC ch15 n1) */
     ACT_A_FX_BANK_DN,         /* deck A: FX param - / previous bank */
     ACT_A_FX_BANK_UP,         /* deck A: FX param + / next bank */
     ACT_B_FX_BANK_DN,
@@ -874,6 +877,7 @@ typedef struct {
     int   show_pad_debug;
     char  pad_debug[96];
     float vu[2], vu_peak[2];
+    float vu_pre[2];              /* pre-fader level per deck (for MIDI meters) */
     int   settings;               /* settings page open (from the browser) */
     int   set_sel;
     int   set_scroll;             /* first visible settings row */

@@ -1024,6 +1024,17 @@ void engine_render(float *out, int frames) {
             fx_process(&d->fx[0], g_eng.fx_type[k][0], d->fx_amt[0], db, n, bpm, ph0, g_eng.rate);
             fx_process(&d->fx[1], g_eng.fx_type[k][1], d->fx_amt[1], db, n, bpm, ph0, g_eng.rate);
             hpf_run(d, db, n, g_eng.rate);
+            /* PRE-FADER level meter: the channel sample here is after gain/EQ/FX
+             * but before the channel fader and crossfader, which is where DJs
+             * read a deck's level.  Capture the peak over the sub-block. */
+            {
+                float ppk = 0;
+                for (int i = 0; i < n; i++) {
+                    float a0 = fabsf(db[2 * i]), a1 = fabsf(db[2 * i + 1]);
+                    float m = a0 > a1 ? a0 : a1; if (m > ppk) ppk = m;
+                }
+                if (ppk > d->vu_pre) d->vu_pre = ppk;
+            }
             /* headphone cue: after the FX, before the channel fader */
             float pt = g_eng.pfl[k] ? 1.f : 0.f, pg = g_eng.pfl_g[k];
             if (!split && (pt > 0 || pg > 0)) {
@@ -1458,7 +1469,7 @@ int engine_open(int want_rate, int block, int offline) {
     for (int i = 0; i < WS_N; i++) g_win[i] = 0.5f - 0.5f * cosf(2 * (float)M_PI * i / WS_N);
     for (int k = 0; k < 2; k++) {
         Deck *d = &g_eng.deck[k];
-        d->id = k; d->volume = 1.f; d->range = 0.16; d->loop_beats = 4; d->keylock = 1;
+        d->id = k; d->volume = 0.f; d->range = 0.16; d->loop_beats = 4; d->keylock = 1;
         for (int b = 0; b < 3; b++) { d->eq[b] = 0.5f; d->eq_g[b] = 1.f; }
         d->pll = 1; d->declick = 1.f;
         for (int q = 0; q < NSTEMS; q++) { d->stem_vol[q] = 1.f; d->stem_g[q] = 1.f; }
@@ -1753,6 +1764,32 @@ void deck_tempo_reset(Deck *d) {
     if (layout_single_deck() && d->sync) { msg("Turn SYNC off to change tempo"); return; }
     engine_lock(); d->sync = 0; d->pll = 1; d->tempo = 0; engine_unlock();
     msg("DECK %c: TEMPO 0", 'A' + d->id);
+}
+
+/* Master tempo (SHIFT + browse encoder).  Moves the Tempo Master deck's
+ * EFFECTIVE BPM by bpm_delta (0.5 BPM per encoder step, +/-) so every synced
+ * deck follows the new master rate.  Engine function (audio thread owns
+ * tempo_master): we take engine_lock so the fractional delta derived from bpm
+ * is applied/read under the same lock the audio thread uses.  We never touch
+ * d->sync here -- the master deck is the reference, not a follower. */
+void master_tempo_nudge_bpm(double bpm_delta) {
+    engine_lock();
+    int m = tempo_master;                       /* -1 when no master */
+    if (m != 0 && m != 1) {                     /* none set: use the playing deck, else A */
+        m = g_eng.deck[0].playing ? 0 : g_eng.deck[1].playing ? 1 : 0;
+    }
+    Deck *d = &g_eng.deck[m];
+    double cur = d->track ? d->track->bpm * (1 + d->tempo) : 0;
+    if (cur > 0) {
+        double t = d->tempo + (bpm_delta / cur);/* BPM step -> fractional tempo step */
+        if (t > d->range) t = d->range;
+        if (t < -d->range) t = -d->range;
+        d->tempo = t;
+    }
+    double nbpm = d->track ? d->track->bpm * (1 + d->tempo) : 0;
+    engine_unlock();
+    od2_log("master_tempo: deck=%c bpm=%f tempo=%f->%f nudge=%f", 'A'+m, cur, cur, nbpm, bpm_delta);
+    msg("MASTER %c %.2f BPM  %.2f%%", 'A' + m, nbpm, d->tempo * 100);
 }
 
 static void cue_call(Deck *d,double in,double out) {

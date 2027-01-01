@@ -1912,6 +1912,7 @@ static int mixmode_label(int k, const Deck *d, char *nm, size_t nn, char *val, s
  * the FX / LOOP / KEY LOCK and QUANTIZE lines. */
 static SDL_Rect cross_area;
 static int cross_drag;
+static int cross_anchor, cross_began;
 static void draw_mixer(int y0) {
     const int h = MIX_H, cp = g_compact, big = g_ui.mixmode;
     surface(0, y0, SCREEN_W, h);
@@ -3720,6 +3721,14 @@ static void draw_editor_hotcue_row(int y, int h) {
 
 void player_drag(int x) {
     if (!cross_drag || !cross_area.w || g_ui.browser || g_ui.settings || g_ed.open) return;
+    /* A bare tap on the crossfader must not jump it (that muting a deck is a
+     * common Android complaint -- every touch is delivered as a FINGER + a
+     * synthetic mouse). Require a real drag beyond a small dead band first,
+     * then the crossfader follows the finger. */
+    if (!cross_began) {
+        if (abs(x - cross_anchor) < 12) return;
+        cross_began = 1;
+    }
     float v = (float)(x - cross_area.x) / cross_area.w;
     g_eng.xfade = fabsf(v - .5f) < .02f ? .5f : fminf(1, fmaxf(0,v));
 }
@@ -3735,8 +3744,9 @@ void player_click(int x, int y, int down) {
     SDL_Point pt = {x,y};
     if (g_touch && !screen_index && SDL_PointInRect(&pt, &cross_area)) {
         cross_drag = 1;
-        player_drag(x);
-        return;
+        cross_anchor = x;
+        cross_began = 0;
+        return;                     /* crossfader follows only after real drag */
     }
     for (int i=0; i<player_count; i++) {
         SDL_Rect r = player_keys[i].rect;

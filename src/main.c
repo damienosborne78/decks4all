@@ -2394,6 +2394,14 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_RENDER_BATCHING, "1");
     SDL_SetHint(SDL_HINT_VIDEO_DOUBLE_BUFFER, "1");
+#if defined(__ANDROID__) || defined(__IPHONEOS__)
+    /* The accelerometer is added as a virtual joystick by default on mobile.
+     * `continuous()` reads its gravity axes as an analog stick, so a deck-left
+     * tablet tilts: the browser auto-scrolls (|y|>0.2 -> sel++) and a playing
+     * deck jogs (d->jog = x) -- "just touching the screen scrolls forever" and
+     * "Play B fast-forwards". A phone held flat is not a DJ dial; kill it. */
+    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+#endif
     /* Pad: on ROCKNIX the launcher passes the firmware's own button map
      * (OD2_BTN_*), read natively. Everywhere else (Knulli, muOS, ArkOS,
      * AmberELEC, CrossMix, ... and desktops) the pad is opened as an SDL game

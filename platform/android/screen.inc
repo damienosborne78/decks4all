@@ -26,6 +26,35 @@ static int presentation_show(int on) {
     (*env)->DeleteLocalRef(env,cls); (*env)->DeleteLocalRef(env,activity);
     return ok;
 }
+/* Ask Player.java to run the system folder picker (requesting All-Files access
+ * first on API 30+). The picked path comes back through Java_..._musicFolderPicked. */
+void plat_pick_music_folder(void) {
+    JNIEnv *env=SDL_AndroidGetJNIEnv();
+    jobject activity=SDL_AndroidGetActivity();
+    if (!activity) return;
+    jclass cls=(*env)->GetObjectClass(env,activity);
+    jmethodID m=(*env)->GetMethodID(env,cls,"pickMusicFolder","()V");
+    if (m) (*env)->CallVoidMethod(env,activity,m);
+    (*env)->DeleteLocalRef(env,cls); (*env)->DeleteLocalRef(env,activity);
+}
+/* Java -> C: the user picked a music folder. Hand it to the browser as a drop,
+ * which drops in whichever folder is on screen and remembers the music root. */
+JNIEXPORT void JNICALL Java_br_com_decks4all_alpha_Player_musicFolderPicked(JNIEnv *env,jclass cls,jstring path) {
+    (void)cls;
+    if (!path) return;
+    const char *p=(*env)->GetStringUTFChars(env,path,NULL);
+    if (p) {
+        SDL_Event e={0}; e.type=SDL_DROPFILE;
+        char *buf=SDL_malloc(strlen(p)+1); if (buf) { strcpy(buf,p); e.drop.file=buf; }
+        SDL_PushEvent(&e);
+        (*env)->ReleaseStringUTFChars(env,path,p);
+    }
+}
+JNIEXPORT void JNICALL Java_br_com_decks4all_alpha_Player_allFilesGranted(JNIEnv *env,jclass cls,jboolean granted) {
+    (void)env; (void)cls; (void)granted;
+    SDL_Event e={0}; e.type=SDL_USEREVENT; e.user.code=0xAF47; e.user.data1=NULL;
+    SDL_PushEvent(&e);
+}
 static void presentation_draw(void) {
     pthread_mutex_lock(&surface_mutex);
     ANativeWindow *w=presentation;

@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.3.2"
+#define OD2_VERSION "1.6.3.3"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -879,7 +879,7 @@ extern BrowserDlg g_bd;
 #define BD_KEYCOLS 10
 extern const char *BD_KEYMAP[BD_KEYROWS];
 /* mouse hit areas recorded while the browser is drawn */
-enum { HIT_NONE, HIT_TAB, HIT_CLOSE, HIT_SETTINGS, HIT_ROW, HIT_HDR, HIT_SIDE, HIT_ITEM, HIT_KEY, HIT_KEYACT, HIT_PAGE, HIT_OUTSIDE };
+enum { HIT_NONE, HIT_TAB, HIT_CLOSE, HIT_SETTINGS, HIT_ADD_MUSIC, HIT_ROW, HIT_HDR, HIT_SIDE, HIT_ITEM, HIT_KEY, HIT_KEYACT, HIT_PAGE, HIT_OUTSIDE };
 int  ui_browser_hit(int x, int y, int *arg);
 const char *ui_browser_side_path(int i);
 int  ui_browser_rows(void);           /* rows on screen (page size) */

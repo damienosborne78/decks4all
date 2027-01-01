@@ -950,6 +950,7 @@ static void browser_click(int x, int y, int button, int clicks) {
     case HIT_TAB: browser_tab(arg); break;
     case HIT_CLOSE: g_ui.browser = 0; break;
     case HIT_SETTINGS: g_ui.settings = 1; break;
+    case HIT_ADD_MUSIC: g_ui.browser = 1; plat_pick_music_folder(); ui_toast("Pick a music folder"); break;
     case HIT_PAGE: browser_press(arg ? B_R1 : B_L1); break;
     case HIT_SIDE: {
         const char *p = ui_browser_side_path(arg);
@@ -957,6 +958,7 @@ static void browser_click(int x, int y, int button, int clicks) {
         g_ui.fav_base[0] = 0;
         if (!strcmp(p, VROOT_NEW)) { g_bd_target[0] = 0; open_keyboard(KP_NEWPL, NULL); break; }
         if (!strcmp(p, "@d4a/folders")) { browser_tab(0); break; }
+        if (!strcmp(p, "@d4a/add-music")) { g_ui.browser = 1; plat_pick_music_folder(); ui_toast("Pick a music folder"); break; }
         if (!is_virtual(p) && fav_is(p)) {
             char q[1024]; snprintf(q, sizeof q, "%s", p);
             browse_to(q, NULL); snprintf(g_ui.fav_base, sizeof g_ui.fav_base, "%s", q); g_ui.tab = 1;

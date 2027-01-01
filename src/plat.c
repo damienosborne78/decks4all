@@ -79,6 +79,12 @@ int plat_mkdir(const char *path) {
 #endif
 }
 
+#if defined(__ANDROID__)
+/* defined in platform/android/screen.inc (included by main.c) */
+#else
+void plat_pick_music_folder(void) { }   /* desktop / handheld: no OS folder picker */
+#endif
+
 int plat_replace_file(const char *tmp, const char *dst) {
 #if defined(_WIN32)
     /* rename() refuses to overwrite on Windows */

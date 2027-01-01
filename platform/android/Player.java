@@ -1,13 +1,17 @@
 package br.com.decks4all.alpha;
 
 import android.app.Presentation;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.media.midi.*;
+import android.provider.DocumentsContract;
+import android.provider.Settings;
 import java.io.IOException;
 import android.os.Environment;
 import android.view.*;
@@ -20,6 +24,10 @@ public final class Player extends SDLActivity {
     private MidiDevice device;
     private MidiOutputPort port;
     private int connecting=-1;
+    private static final int REQ_PICK_FOLDER=401, REQ_ALL_FILES=402;
+    /* Notify the C side that a real music folder path is ready (reached as a drop). */
+    private static native void musicFolderPicked(String path);
+    private static native void allFilesGranted(boolean granted);
     private static native void midiInput(byte[] data,int offset,int count);
     private static native void midiReady(boolean ready);
     private final MidiReceiver receiver=new MidiReceiver() {
@@ -108,6 +116,67 @@ public final class Player extends SDLActivity {
         });
         return true;
     }
+    /* A real path for the folder the user picked (resolved from the SAF tree URI
+     * on the primary shared storage; elsewhere fall back to the document ID). */
+    private static String treeToPath(Uri tree) {
+        try {
+            String id=DocumentsContract.getTreeDocumentId(tree);   // "primary:Music/foo" or "raw:/..."
+            if (id.startsWith("primary:")) {
+                File root=Environment.getExternalStorageDirectory();
+                String rest=id.substring("primary:".length());
+                return rest.isEmpty() ? root.getAbsolutePath()
+                                      : new File(root, rest).getAbsolutePath();
+            }
+            if (id.startsWith("raw:")) {                            // Android 15+ returns raw paths
+                String s=id.substring("raw:".length());
+                int q=s.indexOf('?'); if (q>=0) s=s.substring(0,q);
+                return s.startsWith("/") ? s : "/"+s;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    /* Called from C (screen.inc plat_pick_music_folder). Launches the system
+     * folder picker; first makes sure All-Files access is granted on API 30+. */
+    @SuppressWarnings("deprecation")
+    public void pickMusicFolder() {
+        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+            try {
+                Intent i=new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:"+getPackageName()));
+                startActivityForResult(i, REQ_ALL_FILES);
+            } catch (Exception e) {
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), REQ_ALL_FILES);
+            }
+            // Returning from that screen re-runs the picker (see onActivityResult).
+            return;
+        }
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try { i.putExtra("android.content.extra.SHOW_ADVANCED", true); } catch (Throwable ignored) {}
+        startActivityForResult(i, REQ_PICK_FOLDER);
+    }
+
+    @Override @SuppressWarnings("deprecation")
+    protected void onActivityResult(int code, int result, Intent data) {
+        if (code == REQ_ALL_FILES) {
+            allFilesGranted(Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager());
+            if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) pickMusicFolder(); // re-open the picker now access is granted
+            return;
+        }
+        if (code == REQ_PICK_FOLDER && result == RESULT_OK) {
+            Uri tree=data!=null?data.getData():null;
+            String path=tree!=null?treeToPath(tree):null;
+            if (path!=null) {
+                int flags=data.getFlags()
+                    & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                try { getContentResolver().takePersistableUriPermission(tree, flags); } catch (Exception ignored) {}
+                musicFolderPicked(path);
+            }
+        }
+        super.onActivityResult(code,result,data);
+    }
+
     @Override protected void onDestroy() {
         if (midi!=null) { midi.unregisterDeviceCallback(devices); disconnect(); }
         if (screen!=null) screen.dismiss();

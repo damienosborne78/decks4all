@@ -2507,6 +2507,7 @@ static void side_build(void) {
     side_add("+ NEW PLAYLIST", NULL, VROOT_NEW, 0, 0, GOOD);
     side_add("FOLDERS", NULL, NULL, 1, 0, FAINT);
     side_add("MUSIC FOLDERS", NULL, "@d4a/folders", 0, 0, TEXT);
+    side_add("ADD MUSIC FOLDER", NULL, "@d4a/add-music", 0, 0, GOOD);
 }
 static void draw_sidebar(int w, int y0, int y1) {
     side_build();
@@ -2710,9 +2711,9 @@ static void draw_browser(void) {
     }
     if (g_touch) {
         int width = (int)text_w(F_BOLD, 17, "SETTINGS");
-        text_r(F_BOLD, 17, right, 15, TEXT, "SETTINGS");
-        hit(right - width - 8, 0, width + 16, 50, HIT_SETTINGS, 0);
-        right -= width + 20;
+        if (right - width > 120) { text_r(F_BOLD, 17, right, 15, TEXT, "SETTINGS"); hit(right - width - 8, 0, width + 16, 50, HIT_SETTINGS, 0); right -= width + 20; }
+        width = (int)text_w(F_BOLD, 17, "MUSIC");
+        if (right - width > 60) { text_r(F_BOLD, 17, right, 15, TEXT, "MUSIC"); hit(right - width - 8, 0, width + 16, 50, HIT_ADD_MUSIC, 0); right -= width + 20; }
     }
     /* show the key of whichever local decks are playing (deck letter + badge) */
     if (!remote) {

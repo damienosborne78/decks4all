@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.7"
+#define OD2_VERSION "1.6.8"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -784,6 +784,10 @@ enum {
     ACT_B_STEM_VOC_VOL, ACT_B_STEM_DRM_VOL, ACT_B_STEM_BAS_VOL, ACT_B_STEM_INS_VOL,
     ACT_JUMP_SMALL, ACT_JUMP_BIG, ACT_RELOOP, ACT_MIXER, ACT_BANK,
     ACT_HOT1, ACT_HOT2, ACT_HOT3, ACT_HOT4, ACT_HOT5, ACT_HOT6, ACT_HOT7, ACT_HOT8, ACT_PITCH_DOWN, ACT_PITCH_UP,
+    /* per-deck hot cues for a two-chord MIDI pad section: the Mixtour (and
+     * similar) send deck A pads on one MIDI channel and deck B pads on another,
+     * so deck B needs its own hot cue actions instead of sharing deck A's. */
+    ACT_B_HOT1, ACT_B_HOT2, ACT_B_HOT3, ACT_B_HOT4, ACT_B_HOT5, ACT_B_HOT6, ACT_B_HOT7, ACT_B_HOT8,
     ACT_A_PITCH_DOWN, ACT_A_PITCH_UP, ACT_B_PITCH_DOWN, ACT_B_PITCH_UP,
     ACT_SYNC_MASTER,
     ACT_SLIP, ACT_VINYL, ACT_ROLL, ACT_REVERSE, ACT_LOOP_IN, ACT_LOOP_OUT, ACT_MEM_SAVE, ACT_MEM_PREV, ACT_MEM_NEXT, ACT_MEM_DELETE, ACT_HOT_CLEAR,

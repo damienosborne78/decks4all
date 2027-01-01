@@ -143,6 +143,14 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_HOT6] = {"HOT6","Hot cue 6 / F",0,0},
     [ACT_HOT7] = {"HOT7","Hot cue 7 / G",0,0},
     [ACT_HOT8] = {"HOT8","Hot cue 8 / H",0,0},
+    [ACT_B_HOT1] = {"B_HOT1","Deck B  hot cue 1 / A",1,0},
+    [ACT_B_HOT2] = {"B_HOT2","Deck B  hot cue 2 / B",1,0},
+    [ACT_B_HOT3] = {"B_HOT3","Deck B  hot cue 3 / C",1,0},
+    [ACT_B_HOT4] = {"B_HOT4","Deck B  hot cue 4 / D",1,0},
+    [ACT_B_HOT5] = {"B_HOT5","Deck B  hot cue 5 / E",1,0},
+    [ACT_B_HOT6] = {"B_HOT6","Deck B  hot cue 6 / F",1,0},
+    [ACT_B_HOT7] = {"B_HOT7","Deck B  hot cue 7 / G",1,0},
+    [ACT_B_HOT8] = {"B_HOT8","Deck B  hot cue 8 / H",1,0},
     [ACT_PITCH_DOWN] = {"PITCH_DOWN","Tempo -",0,0},
     [ACT_PITCH_UP] = {"PITCH_UP","Tempo +",0,0},
     [ACT_A_PITCH_DOWN] = {"A_PITCH_DOWN","Deck A  tempo -",0,0},
@@ -257,6 +265,43 @@ static void start_layer_defaults(void) {
     t[B_L1] = ACT_A_STEM_VOC; t[B_R1] = ACT_A_STEM_INS; t[B_L2] = ACT_A_STEM_DRM; t[B_R2] = ACT_A_STEM_BAS;
     t[B_L3] = ACT_A_KEYLOCK; t[B_R3] = ACT_B_KEYLOCK;
 }
+/* Reloop Mixtour Pro -- built-in MIDI map.
+ * Translated 1:1 from Algoriddim's official "Mixtour PRO SJ" djay map (plist).
+ * The Mixtour is a fixed 4-deck controller sent on stable MIDI channels:
+ *   ch 0/1  = deck 1/2 transport+EQ+gain+fader  (left/right halves)
+ *   ch 15   = mixer (crossfader, monitor mix)
+ *   ch 4/5  = the 8 pads (deck 1 / deck 2)
+ * Deck 1 -> deck A, deck 2 -> deck B.  messageType 1 = note, 3 = CC.
+ * A middle-detent is a bipolar knob: deck4all's centre-zero handling maps it. */
+static void mixtour_midi_defaults(void) {
+    g_midi_map[ACT_A_PLAY] = (MidiBind){1,0,0};      g_midi_map[ACT_B_PLAY] = (MidiBind){1,1,0};
+    g_midi_map[ACT_A_CUE]  = (MidiBind){1,0,1};      g_midi_map[ACT_B_CUE]  = (MidiBind){1,1,1};
+    g_midi_map[ACT_A_SYNC] = (MidiBind){1,0,2};      g_midi_map[ACT_B_SYNC] = (MidiBind){1,1,2};
+    g_midi_map[ACT_A_LOOP] = (MidiBind){1,0,3};      g_midi_map[ACT_B_LOOP] = (MidiBind){1,1,3};
+    g_midi_map[ACT_A_JUMP_BACK] = (MidiBind){1,0,12}; g_midi_map[ACT_B_JUMP_BACK] = (MidiBind){1,1,12};
+    g_midi_map[ACT_A_PITCH_DOWN] = (MidiBind){1,0,39}; g_midi_map[ACT_B_PITCH_DOWN] = (MidiBind){1,1,39};
+    g_midi_map[ACT_A_PITCH_UP]   = (MidiBind){1,0,40}; g_midi_map[ACT_B_PITCH_UP]   = (MidiBind){1,1,40};
+    g_midi_map[ACT_A_GAIN] = (MidiBind){2,0,22};     g_midi_map[ACT_B_GAIN] = (MidiBind){2,1,22};
+    g_midi_map[ACT_A_EQ_HI] = (MidiBind){2,0,23};    g_midi_map[ACT_B_EQ_HI] = (MidiBind){2,1,23};
+    g_midi_map[ACT_A_EQ_MID]= (MidiBind){2,0,24};    g_midi_map[ACT_B_EQ_MID]=(MidiBind){2,1,24};
+    g_midi_map[ACT_A_EQ_LOW]=(MidiBind){2,0,25};     g_midi_map[ACT_B_EQ_LOW]=(MidiBind){2,1,25};
+    /* The FILTER knob is the deck's HPF (bipolar).  deck4all maps a bilateral
+     * knob to ACT_*_FX (stick FX amount); a clean filter kill lives on EQ. */
+    g_midi_map[ACT_A_FX] = (MidiBind){2,0,26};       g_midi_map[ACT_B_FX] = (MidiBind){2,1,26};
+    g_midi_map[ACT_A_VOL] = (MidiBind){2,0,28};      g_midi_map[ACT_B_VOL] = (MidiBind){2,1,28};
+    g_midi_map[ACT_XFADER] = (MidiBind){2,15,8};
+    g_midi_map[ACT_CUE_MIX] = (MidiBind){2,15,13};
+    g_midi_map[ACT_A_PFL] = (MidiBind){1,0,27};      g_midi_map[ACT_B_PFL] = (MidiBind){1,1,27};
+    g_midi_map[ACT_HOT1] = (MidiBind){1,4,20};  g_midi_map[ACT_HOT2] = (MidiBind){1,4,21};
+    g_midi_map[ACT_HOT3] = (MidiBind){1,4,22};  g_midi_map[ACT_HOT4] = (MidiBind){1,4,23};
+    g_midi_map[ACT_HOT5] = (MidiBind){1,4,24};  g_midi_map[ACT_HOT6] = (MidiBind){1,4,25};
+    g_midi_map[ACT_HOT7] = (MidiBind){1,4,26};  g_midi_map[ACT_HOT8] = (MidiBind){1,4,27};
+    g_midi_map[ACT_B_HOT1] = (MidiBind){1,5,20}; g_midi_map[ACT_B_HOT2] = (MidiBind){1,5,21};
+    g_midi_map[ACT_B_HOT3] = (MidiBind){1,5,22}; g_midi_map[ACT_B_HOT4] = (MidiBind){1,5,23};
+    g_midi_map[ACT_B_HOT5] = (MidiBind){1,5,24}; g_midi_map[ACT_B_HOT6] = (MidiBind){1,5,25};
+    g_midi_map[ACT_B_HOT7] = (MidiBind){1,5,26}; g_midi_map[ACT_B_HOT8] = (MidiBind){1,5,27};
+}
+
 void mapping_defaults(void) {
     memset(g_pad_map, 0, sizeof g_pad_map);
     int *p = g_pad_map[0], *s = g_pad_map[1];
@@ -293,6 +338,7 @@ void mapping_defaults(void) {
     fn[B_L2] = ACT_LOOP_IN; fn[B_R2] = ACT_LOOP_OUT;
     fn[B_L3] = ACT_SLIP; fn[B_R3] = ACT_VINYL;
     memset(g_midi_map, 0, sizeof g_midi_map);
+    mixtour_midi_defaults();           /* deck A/B -- give the Mixtour its map out of the box */
 }
 
 /* ---- doing things -------------------------------------------------------- */
@@ -403,6 +449,9 @@ static void action_down(int a) {
     case ACT_HOT1: case ACT_HOT2: case ACT_HOT3: case ACT_HOT4:
     case ACT_HOT5: case ACT_HOT6: case ACT_HOT7: case ACT_HOT8:
         deck_hot(A,4*g_ui.bank+a-ACT_HOT1); break;
+    case ACT_B_HOT1: case ACT_B_HOT2: case ACT_B_HOT3: case ACT_B_HOT4:
+    case ACT_B_HOT5: case ACT_B_HOT6: case ACT_B_HOT7: case ACT_B_HOT8:
+        deck_hot(B,4*g_ui.bank+a-ACT_B_HOT1); break;
     case ACT_MIXER:
         if (layout_single_deck()) { g_ui.hot_open = 0; g_ui.mixer_open ^= 1; }
         else g_set.hide_mixer ^= 1;
@@ -464,6 +513,8 @@ static void action_up(int a) {
     }
     if ((a>=ACT_HOT1 && a<=ACT_HOT8) || (a>=ACT_SLIP && a<=ACT_SLIP_REV))
         deck_perform(&g_eng.deck[0],a,0);
+    if (a>=ACT_B_HOT1 && a<=ACT_B_HOT8)
+        deck_perform(&g_eng.deck[1],a,0);
     if (a == ACT_A_CUE) deck_cue_up(&g_eng.deck[0]);
     else if (a == ACT_B_CUE) deck_cue_up(&g_eng.deck[1]);
 }

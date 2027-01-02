@@ -653,10 +653,13 @@ void open_reanalyse(void) {
             bd_add(r, NULL, MA_REANA + 1 + i, 0);
         }
     }
-    bd_add(istrack ? "--- WHOLE FOLDER ---" : "ALL IN THIS FOLDER  (AUTO)", NULL, MA_REANA_SEP, BDF_OFF);
+    if (istrack) bd_add("--- WHOLE FOLDER ---", NULL, MA_REANA_SEP, BDF_OFF);
+    /* AUTO (the new default BPM engine) re-analyse of the whole current folder:
+     * every track gets its tempo detected with the automatic range, no forcing. */
+    bd_add("ALL IN THIS FOLDER  (AUTO)", "best guess", MA_REANA_FOLDER + 0, BDF_GOOD);
     for (int i = 0; i < 8; i++) {
         char r[40]; snprintf(r, sizeof r, "ALL IN FOLDER - FORCE %d - %d BPM", ranges[i][0], ranges[i][1]);
-        bd_add(r, NULL, MA_REANA_FOLDER + i, 0);
+        bd_add(r, NULL, MA_REANA_FOLDER + 1 + i, 0);
     }
 }
 
@@ -758,13 +761,16 @@ static void run_act(int act) {
     }
     case MA_REANA_FOLDER: case MA_REANA_FOLDER + 1: case MA_REANA_FOLDER + 2:
     case MA_REANA_FOLDER + 3: case MA_REANA_FOLDER + 4: case MA_REANA_FOLDER + 5:
-    case MA_REANA_FOLDER + 6: case MA_REANA_FOLDER + 7: {
-        /* "all in this folder": re-analyse every track in the current folder */
-        static const int flos[8] = { 60, 70, 80, 90, 100, 110, 120, 130 };
+    case MA_REANA_FOLDER + 6: case MA_REANA_FOLDER + 7:
+    case MA_REANA_FOLDER + 8: {
+        /* "all in this folder": re-analyse every track in the current folder.
+         * MA_REANA_FOLDER + 0 = AUTO (new BPM engine, no range constraint);
+         * +1..+8 = a forced one-octave range (60-120 .. 130-260). */
+        static const int flos[9] = { 0, 60, 70, 80, 90, 100, 110, 120, 130 };
         int lo = flos[act - MA_REANA_FOLDER];
         const char *dir = g_ui.browser && g_lib.root[0] ? g_lib.root : NULL;
         if (dir) {
-            ui_toast("RE-ANALYSING %d - %d BPM  (folder)", lo, 2 * lo);
+            ui_toast(lo ? "RE-ANALYSING %d - %d BPM  (folder)" : "RE-ANALYSING (AUTO)  (folder)", lo, 2 * lo);
             library_reanalyse_folder(dir, lo);
         } else ui_toast("NO FOLDER TO RE-ANALYSE");
         break;

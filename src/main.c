@@ -1723,7 +1723,7 @@ static void settings_swipe(const SDL_TouchFingerEvent *e) {
     float dt = (e->timestamp - ss_last_t); if (dt < 1) dt = 1;
     ss_vel_y = dy * 1000.f / dt;                       /* px per second, for the coast */
     ss_last_y = y; ss_last_t = e->timestamp;
-    g_ui.set_px = ss_grab_px + (ss_y0 - y);            /* list follows the finger 1:1 */
+    g_ui.set_px = ss_grab_px + (y - ss_y0);            /* list follows the finger 1:1, finger down = scroll down the list */
     g_ui.set_vel = 0;                                  /* dragged, not coasting */
     g_last_input = now_seconds();
 }

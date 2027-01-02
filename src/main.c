@@ -992,10 +992,10 @@ void browser_press(int b) {
             browse_to(up, from);
         } else if (library_view() == VIEW_FOLDER && g_lib_filter[0]) reopen_keep(NULL);
         break;
-    case B_UP:    g_ui.sel--; g_ui.br_hi = 1; break;
-    case B_DOWN:  g_ui.sel++; g_ui.br_hi = 1; break;
-    case B_L1:    g_ui.sel -= ui_browser_rows(); g_ui.br_hi = 1; break;
-    case B_R1:    g_ui.sel += ui_browser_rows(); g_ui.br_hi = 1; break;
+    case B_UP:    browse_cancel_coast(); g_ui.sel--; g_ui.br_hi = 1; break;
+    case B_DOWN:  browse_cancel_coast(); g_ui.sel++; g_ui.br_hi = 1; break;
+    case B_L1:    browse_cancel_coast(); g_ui.sel -= ui_browser_rows(); g_ui.br_hi = 1; break;
+    case B_R1:    browse_cancel_coast(); g_ui.sel += ui_browser_rows(); g_ui.br_hi = 1; break;
     case B_Y:     load_to(0); break;
     case B_B:     load_to(1); break;
     case B_X:     deck_play(&g_eng.deck[0]); break;
@@ -1012,7 +1012,7 @@ void browser_press(int b) {
 /* held D-pad: rows repeat; in a dialog or MOVE the press repeats */
 static void browser_repeat(int b) {
     if (!remote_library_client() && (g_bd.open || g_bd.move >= 0)) { browser_press(b); return; }
-    g_ui.sel += b == B_UP ? -1 : 1; g_ui.br_hi = 1;
+    browse_cancel_coast(); g_ui.sel += b == B_UP ? -1 : 1; g_ui.br_hi = 1;
 }
 
 /* ---- mouse / touch in the browser ---- */
@@ -1216,8 +1216,8 @@ static void settings_press(int b) {
     case B_R1:
         g_ui.set_tab = (g_ui.set_tab + 1) % settings_tab_count();
         g_ui.set_sel = g_ui.set_scroll = 0; break;
-    case B_UP:    g_ui.set_sel = (g_ui.set_sel + settings_visible_count() - 1) % settings_visible_count(); g_ui.set_hi = 1; break;
-    case B_DOWN:  g_ui.set_sel = (g_ui.set_sel + 1) % settings_visible_count(); g_ui.set_hi = 1; break;
+    case B_UP:    settings_cancel_coast(); g_ui.set_sel = (g_ui.set_sel + settings_visible_count() - 1) % settings_visible_count(); g_ui.set_hi = 1; break;
+    case B_DOWN:  settings_cancel_coast(); g_ui.set_sel = (g_ui.set_sel + 1) % settings_visible_count(); g_ui.set_hi = 1; break;
     case B_LEFT:  settings_change(settings_row_at(g_ui.set_sel), -1); break;
     case B_RIGHT: case B_A: settings_change(settings_row_at(g_ui.set_sel), +1); break;
     case B_B: case B_R2: case B_START: settings_close(); break;
@@ -1726,6 +1726,22 @@ static void settings_clamp_px(void) {                /* keep set_px in range so 
     if (g_ui.set_px < 0) g_ui.set_px = 0;
     if (g_ui.set_px > mx) g_ui.set_px = mx;
     if (mx <= 0) g_ui.set_px = 0;
+}
+/* A physical control (encoder, D-pad, wheel) is scrolling the browse list:
+ * kill any leftover finger-flick momentum and snap the anchored offset onto a
+ * whole row, so the selection moves cleanly with the control instead of being
+ * yanked back each frame by the coast's fractional position. */
+void browse_cancel_coast(void) {
+    g_ui.br_vel = 0;
+    int rh = ui_browse_row_px(); if (rh <= 0) return;
+    float row = floorf(g_ui.br_px / rh + 0.5f);
+    g_ui.br_px = row * rh;
+}
+void settings_cancel_coast(void) {
+    g_ui.set_vel = 0;
+    int rh = settings_row_px(); if (rh <= 0) return;
+    float row = floorf(g_ui.set_px / rh + 0.5f);
+    g_ui.set_px = row * rh;
 }
 static void settings_swipe(const SDL_TouchFingerEvent *e) {
     if (g_ui.sub || g_bd.open || g_ed.open) return;    /* only the settings main list */
@@ -3016,6 +3032,7 @@ int main(int argc, char **argv) {
                     if (g_bd.open) { for (int i = 0; i < 2; i++) dlg_press(e.wheel.y > 0 ? B_UP : B_DOWN); }
                     else if (g_bd.move >= 0) move_by(e.wheel.y > 0 ? -1 : 1);
                     else {
+                        browse_cancel_coast();
                         g_ui.sel -= e.wheel.y * 3;
                         int bn = remote_library_client() ? link_remote_library_count() : g_lib.n;
                         if (g_ui.sel >= bn) g_ui.sel = bn - 1;
@@ -3025,6 +3042,7 @@ int main(int argc, char **argv) {
                     g_last_input = now_seconds();
                 } else if (g_ui.settings && !g_ui.sub && e.wheel.y) {
                     int n = settings_visible_count();
+                    settings_cancel_coast();
                     g_ui.set_sel = (g_ui.set_sel - (e.wheel.y > 0 ? 1 : -1) + n) % n;
                     g_ui.set_hi = 1;   /* a deliberate scroll shows the selection */
                     g_last_input = now_seconds();

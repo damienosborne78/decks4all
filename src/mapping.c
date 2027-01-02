@@ -829,11 +829,12 @@ static void action_value(int a, int v) {
         if (g_bd.open) {                          /* a menu / dialog is up: the ring drives ITS selection */
             if (d > 0) browser_press(B_DOWN); else if (d < 0) browser_press(B_UP);
         } else if (g_ui.settings) {               /* the Settings menu is up: the ring scrolls ITS list */
+            settings_cancel_coast();
             if (d > 0) browse_or_settings_key(B_DOWN); else if (d < 0) browse_or_settings_key(B_UP);
         } else if (!g_ui.browser && d) {          /* main decks page: turn the ring either way -> enter browse */
             browser_enter();
         } else {
-            if (d) { g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; g_ui.br_hi = 1; }
+            if (d) { browse_cancel_coast(); g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; g_ui.br_hi = 1; }
         }
         break;
     }

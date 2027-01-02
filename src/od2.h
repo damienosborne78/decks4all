@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.33"
+#define OD2_VERSION "1.6.34"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -654,6 +654,8 @@ void library_reopen(const char *root);   /* browse another folder */
 void browser_load_deck(int k);           /* load the selected row onto deck k (0 A, 1 B) */
 void browser_press(int b);               /* browse keys; routes into an open dialog (encoder click picks its row) */
 void browse_or_settings_key(int b);      /* encoder/pad keys: drive the Settings panel if it is up, else browse */
+void browse_cancel_coast(void);          /* a physical scroll stops the momentum coast + snaps to a clean row */
+void settings_cancel_coast(void);        /* a physical scroll on the Settings list: same as above */
 void browser_enter(void);                /* MIDI browse push: open, or activate the row */
 void open_reanalyse(void);               /* SHIFT+browse encoder click: per-track BPM re-analysis menu */
 /* ---- lists (playlist.c): playlists, PREPARE, favorites ----------------------------

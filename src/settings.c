@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-Settings g_set = { 0, 60, 600, 0, 0, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_HPF, FX_LPF } },
+Settings g_set = { 0, 60, 600, 0, 0, 16, 1, 0, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_HPF, FX_LPF } },
                    { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },   /* fx_en: every FX offered by default */
                    0, 0,
                    OUT_STEREO, 0, 0, 80, 1, 0, 3, 512, 1, 0, "", "",   /* ..., hp_auto, sync ms, cue buffer ms, output buffer, low-latency, bpm_range */
@@ -41,7 +41,7 @@ static const int SETTINGS_ORDER[] = {
     SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,
     PAGE_LAYOUT + 12,
     PAGE_LAYOUT + 0, PAGE_LAYOUT + 1, PAGE_LAYOUT + 2, PAGE_LAYOUT + 3, PAGE_LAYOUT + 4, PAGE_LAYOUT + 5, PAGE_LAYOUT + 6, PAGE_LAYOUT + 7, PAGE_LAYOUT + 13,
-    SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_PLAY_QUANT, SET_SYNC_LOCK,
+    SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_CUE_QUANT, SET_PLAY_QUANT, SET_SYNC_LOCK,
     PAGE_CUE + 3, PAGE_CUE + 4, PAGE_CUE + 5, PAGE_CUE + 6, PAGE_CUE + 7, PAGE_CUE + 8, PAGE_CUE + 9,
     PAGE_AUDIO + 0, PAGE_AUDIO + 1, PAGE_AUDIO + 2, PAGE_AUDIO + 10,
     PAGE_AUDIO + 11, PAGE_AUDIO + 12,   /* output buffer (latency) + low-latency */
@@ -140,7 +140,7 @@ static const char *NAMES[NSETTINGS] = {       /* the list's labels, by row (od2.
     [SET_SKIN] = "Skin", [SET_PALETTE] = "Colours", [SET_WAVE] = "Waveform colours",
     [SET_BACKDROP] = "Background (FRUTIGER AERO)",
     [SET_FPS] = "Frame rate", [SET_HPF] = "HPF lock frequency", [SET_MASTER_GAIN] = "Master gain (manual)",
-    [SET_KEYLOCK] = "Key lock on new decks", [SET_RANGE] = "Pitch range", [SET_QUANTIZE] = "Quantize", [SET_QUANT_DIV] = "Cue and loop grid",
+    [SET_KEYLOCK] = "Key lock on new decks", [SET_RANGE] = "Pitch range", [SET_QUANTIZE] = "Quantize", [SET_QUANT_DIV] = "Cue and loop grid", [SET_CUE_QUANT] = "Autocue quantization",
     [SET_STATS] = "Show DSP / FPS", [SET_ZOOM] = "Default waveform zoom", [SET_XCURVE] = "Crossfader curve",
     [SET_FX_AU] = "Deck A stick up action", [SET_FX_AD] = "Deck A stick down action", [SET_FX_BU] = "Deck B stick up action", [SET_FX_BD] = "Deck B stick down action",
     /* FX enable rows shown in the ADVANCED tab; labels come from settings_name() */
@@ -217,6 +217,7 @@ void settings_value(int i, char *b, size_t n) {
     case SET_KEYLOCK: snprintf(b, n, "%s", g_set.keylock_default ? "ON" : "OFF"); break;
     case SET_RANGE: if (g_set.range_pct >= 100) snprintf(b, n, "WIDE \xC2\xB1" "100 %%"); else snprintf(b, n, "\xC2\xB1%d %%", g_set.range_pct); break;
     case SET_QUANT_DIV: snprintf(b,n,"1/%d beat",g_set.quant_div?g_set.quant_div:1); break;
+    case SET_CUE_QUANT: switch(g_set.cue_quant){ case 4: snprintf(b,n,"1 BAR"); break; case 2: snprintf(b,n,"1/2 BAR"); break; case 1: snprintf(b,n,"1/4 BAR"); break; default: snprintf(b,n,"OFF"); break; } break;
     case SET_QUANTIZE: snprintf(b, n, "%s", g_set.quantize ? "ON" : "OFF"); break;
     case SET_SYNC_LOCK: snprintf(b, n, "%s", g_set.sync_lock ? "LOCK (1:1)" : "AUTO (half/double)"); break;
     case SET_STATS: snprintf(b, n, "%s", g_set.show_stats ? "ON" : "OFF"); break;
@@ -343,6 +344,10 @@ void settings_change(int i, int dir) {
         static const int divs[]={1,2,4,8};
         g_set.quant_div=step(divs,N(divs),g_set.quant_div,dir); break;
     }
+    case SET_CUE_QUANT: {
+        static const int opts[]={0,1,2,4};     /* OFF, 1/4 bar, 1/2 bar, 1 bar */
+        g_set.cue_quant=step(opts,N(opts),g_set.cue_quant,dir); break;
+    }
     case SET_QUANTIZE: g_set.quantize = !g_set.quantize; break;
     case SET_STATS: g_set.show_stats = !g_set.show_stats; break;
     case SET_ZOOM: g_set.zoom_default = step(ZOOM_V, N(ZOOM_V), g_set.zoom_default, dir); break;
@@ -399,6 +404,7 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "keylock_default")) g_set.keylock_default = !!v;
             else if (!strcmp(k, "range_pct")) g_set.range_pct = step(RANGE_V, N(RANGE_V), v, 0);
             else if (!strcmp(k,"quantize_divisor") && (v==1 || v==2 || v==4 || v==8)) g_set.quant_div=v;
+            else if (!strcmp(k,"autocue_quant") && (v==0 || v==1 || v==2 || v==4)) g_set.cue_quant=v;
             else if (!strcmp(k, "quantize")) g_set.quantize = !!v;
             else if (!strcmp(k, "show_stats")) g_set.show_stats = !!v;
             else if (!strcmp(k, "zoom_default")) g_set.zoom_default = step(ZOOM_V, N(ZOOM_V), v, 0);
@@ -508,7 +514,7 @@ void settings_save(void) {
     fprintf(f, "stems = %d\nstem_mute_fade = %d\nstem_mutes_stay = %d\n", g_set.stems_on, g_set.stem_fade, g_set.stem_keep);
     fprintf(f,"double_screen = %d\nscreen_mixers = %d\n",g_set.dual,g_set.placement);
     fprintf(f,"dvs_format = %d\ndvs_absolute = %d\ndvs_deck = %d\n",g_set.dvs_format,g_set.dvs_abs,g_set.dvs_deck);
-    fprintf(f,"quantize_divisor = %d\n",g_set.quant_div?g_set.quant_div:1);
+    fprintf(f,"quantize_divisor = %d\nautocue_quant = %d\n",g_set.quant_div?g_set.quant_div:1,g_set.cue_quant);
     fprintf(f,"dj_player = %d\n",g_set.dj_player);
     fprintf(f,"wifi_role = %d\nwifi_session = %d\nwifi_sharing = %d\nwifi_topology = %d\n",g_set.role,g_set.session,g_set.sharing,g_set.wifi_topology);
     fprintf(f, "single_deck = %d\nhide_mixer = %d\njump_half_beats = %d\n",

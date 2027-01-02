@@ -113,6 +113,21 @@ static double snap_beat(const Deck *d, double pos) {
     while (s < 0) s += bf;
     return s;
 }
+/* Autocue quantization: snap a position to the nearest grid line that is a
+ * whole bar (cue_quant 4), half bar (2) or quarter bar (1) ahead of the
+ * analyzed beat 1.  Unlike snap_beat (the generic Quantize toggle, in beats)
+ * this always follows the Autocue quantization setting, independent of the
+ * Quantize toggle, and is used for BOTH storing and recalling hot cues so a
+ * cue pressed or jumped to while playing lands in time on the grid. */
+static double autocue_snap(const Deck *d, double pos) {
+    if (!g_set.cue_quant || !deck_has_grid(d)) return pos;
+    double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
+    double step = bf * g_set.cue_quant;              /* 1 bar = 4 beats, so step = cue_quant beats */
+    double k = round((pos - o) / step);
+    double s = o + k * step;
+    while (s < 0) s += step;
+    return s;
+}
 /* the beat at or just before pos (a beat a few ms ahead counts) */
 static double beat_floor(const Deck *d, double pos) {
     double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
@@ -1642,7 +1657,7 @@ void deck_hotcue(Deck *d, int i) {
     if (i < 0 || i >= NHOTCUES || !deck_ready(d)) return;
     if (d->hotcue[i] < 0) {
         engine_lock();
-        d->hotcue[i] = snap_beat(d, d->pos) / d->track->rate;
+        d->hotcue[i] = (g_set.cue_quant ? autocue_snap(d, d->pos) : snap_beat(d, d->pos)) / d->track->rate;
         engine_unlock();
         hotcue_save(track_cache_dir(), d->track->path, d->hotcue);
         msg("DECK %c: HOT CUE %d set", 'A' + d->id, i + 1);
@@ -1650,11 +1665,17 @@ void deck_hotcue(Deck *d, int i) {
     }
     engine_lock();
     double np = d->hotcue[i] * d->track->rate;
-    if (d->playing && !d->cue_preview && g_eng.quantize && deck_has_grid(d)) {
-        double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
-        double off = fmod(d->pos - o, bf); if (off < 0) off += bf;
-        if (off > bf / 2) off -= bf;                   /* nearest beat: land just before or after the cue */
-        np += off;
+    if (d->playing && !d->cue_preview && deck_has_grid(d)) {
+        if (g_set.cue_quant) {
+            /* Autocue quantization: land the recall exactly on the nearest
+             * grid line so the jump stays in time, whatever the deck phase. */
+            np = autocue_snap(d, np);
+        } else if (g_eng.quantize) {
+            double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
+            double off = fmod(d->pos - o, bf); if (off < 0) off += bf;
+            if (off > bf / 2) off -= bf;               /* nearest beat: land just before or after the cue */
+            np += off;
+        }
     }
     double len = (double)total_frames(d->track);
     if (np < 0) np = 0; if (np > len - 1) np = len - 1;
@@ -1847,10 +1868,15 @@ void deck_hot(Deck *d,int slot) {
     d->last_hot=slot;
     if (exists) {
         if (d->slip) slip_start(d,ACT_HOT1+slot%4);
-        cue_call(d,c->hot[slot],c->end[slot]);
+        if (g_set.cue_quant && d->playing && deck_has_grid(d)) {
+            /* Autocue quantization: pull the recalled cue onto the nearest
+             * grid line so the jump lands in time. */
+            double q = autocue_snap(d, c->hot[slot] * d->track->rate);
+            cue_call(d, q / d->track->rate, c->end[slot]);
+        } else cue_call(d,c->hot[slot],c->end[slot]);
         d->playing=1; d->play_wait=0;
     } else {
-        c->hot[slot]=(d->loop_on?d->loop_start:snap_beat(d,d->pos))/d->track->rate;
+        c->hot[slot]=(d->loop_on?d->loop_start:(g_set.cue_quant?autocue_snap(d,d->pos):snap_beat(d,d->pos)))/d->track->rate;
         c->end[slot]=d->loop_on?d->loop_end/d->track->rate:0;
         c->mask|=1u<<slot;
     }

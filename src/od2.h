@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.47"
+#define OD2_VERSION "1.6.48"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -978,6 +978,7 @@ typedef struct {
     int keylock_default;
     int range_pct;                /* 8, 16, 50 */
     int quantize;
+    int cue_quant;                /* Autocue quantization: 0 off, 1=1/4 bar, 2=1/2 bar, 4=1 bar (hot cue store + recall snap to grid) */
     int show_stats;
     int zoom_default;             /* seconds */
     int xcurve;
@@ -1158,7 +1159,7 @@ enum {
      * primary submenu users need when bringing two players together. */
     SET_LINK, SET_LAYOUT, SET_MAPPING, SET_AUDIO, SET_GAIN, SET_STEMS, SET_DVS, SET_CREDITS,
     SET_SKIN, SET_PALETTE, SET_WAVE, SET_BACKDROP,          /* look */
-    SET_FPS, SET_HPF, SET_MASTER_GAIN, SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_STATS, SET_ZOOM, SET_XCURVE,
+    SET_FPS, SET_HPF, SET_MASTER_GAIN, SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_CUE_QUANT, SET_STATS, SET_ZOOM, SET_XCURVE,
     SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,              /* stick FX: deck A / B, stick up / down -- keep these four together */
     SET_PLAY_QUANT, SET_SYNC_LOCK,
     SET_PLAYED, SET_KEYSRC,

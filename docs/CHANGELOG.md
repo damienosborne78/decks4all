@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.6.48
+
+**New: Autocue quantization (Playback > Autocue quantization).** An optional,
+bar-based snap for hot cues, separate from the beat-level Quantize toggle.
+
+The setting offers `OFF`, `1/4 BAR`, `1/2 BAR` and `1 BAR`. When it is on, a
+hot cue you **set** is pulled to the nearest whole bar (or half/quarter bar)
+line of that track's analyzed grid, and a hot cue you **recall** on a playing
+deck is landed exactly on the nearest grid line, so the jump stays in time.
+
+- Works on both hot-cue paths: the gamepad pads (`deck_hotcue`) and the MIDI /
+  performance pad bank (`deck_hot`).
+- Applied live while the deck is playing — it pulls the key press / jump to the
+  grid in real time, it does not need a stop.
+- Independent of the existing Quantize toggle (that one snaps to beats via
+  `Cue and loop grid`); Autocue quantization is driven only by its own setting
+  so it can be switched on without turning Quantize on.
+- Persisted in `settings.conf` as `autocue_quant` (0 off, 1 = 1/4 BAR, 2 = 1/2 BAR,
+  4 = 1 BAR).
+
 ## 1.6.46
 
 **Fix auto BPM reading half‑time hip‑hop one octave too fast (double).**

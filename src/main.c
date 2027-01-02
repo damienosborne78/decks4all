@@ -1953,7 +1953,7 @@ static void continuous(float dt) {
         {
             float f = g_midi_fx[k];
             if (f < -0.003f) f = -1; else if (f > 0.003f) f = 1; else f = 0;
-            atomic_store(&g_eng.filt_type[k], f > 0 ? 1 : 0);   /* 1 = LPF, 0 = HPF */
+            atomic_store(&g_eng.filt_type[k], f > 0 ? 0 : 1);   /* 0 = HPF, 1 = LPF */
             float want = fabsf(g_midi_fx[k]); if (want > 1) want = 1;
             d->filt_amt += (want - d->filt_amt) * (dt * 18.f > 1 ? 1 : dt * 18.f);
             if (d->filt_amt < 0.003f) d->filt_amt = 0;

@@ -2779,6 +2779,9 @@ static void draw_browser(void) {
         float sw = text_w(F_BOLD, 13, rs);
         text_r(F_BOLD, 13, W - 14, 57, rc, rs);
         text_fit(F_SEMI, 15, x0 + 14, 55, W - x0 - 40 - sw, FAINT, b);
+        /* the "SORT  <mode>" label in the top right is tappable: tap cycles
+         * the sort order forward, a long press opens the full sort picker */
+        hit((int)(W - 14 - sw - 10), 52, (int)(sw + 24), 34, HIT_SORT, 0);
     } else {
         int total=link_remote_total();
         if (total>=0) snprintf(b,sizeof b,"HOST LIBRARY   %d / %d",link_remote_library_count(),total);

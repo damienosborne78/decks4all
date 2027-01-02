@@ -1076,6 +1076,14 @@ static void browser_click(int x, int y, int button, int clicks) {
         } else { char q[1024]; snprintf(q, sizeof q, "%s", p); browse_to(q, NULL); }
         break;
     }
+    case HIT_SORT:
+        if (button == 3) { open_sort(); break; }
+        if (library_view() == VIEW_PLS) { ui_toast("PLAYLISTS KEEP THEIR OWN ORDER"); break; }
+        if (list_view()) browser_sort_list((g_set.list_sort + 1) % (NSORT + 1));
+        else browser_sort((g_set.sort + 1) % NSORT);
+        ui_toast("SORT: %s", sort_label());
+        settings_save();
+        break;
     case HIT_HDR:
         if (button == 3) { open_cols(); break; }
         if (arg == -2) { if (list_view()) browser_sort_list(0); }

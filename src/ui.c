@@ -2828,18 +2828,21 @@ static void draw_browser(void) {
      * of what is currently visible.  The anchored offset tracks it so the next
      * grab starts where the encoder left off. */
     if (g_ui.sel < 0) g_ui.sel = 0; else if (g_ui.sel >= n) g_ui.sel = n - 1;
-    /* Only when the selection sits outside the visible window (a controller
-     * pushed it past the page edge) does the page jump to follow it.  Inside
-     * the window / during a coast the fractional offset is left untouched. */
-    int bneed = g_ui.sel < scol || g_ui.sel >= scol + rows;
-    if (bneed) {
+    if (g_ui.br_drag) {
+        /* A live finger drag owns the view 1:1: the page must NEVER jump to
+         * follow the selection (which falls out of view as you scroll past it),
+         * or the drag fights the finger and locks.  Pull sel onto the screen
+         * instead, silently, so the next encoder move starts where we are. */
+        if (g_ui.sel < scol) g_ui.sel = scol;
+        else if (g_ui.sel >= scol + rows) g_ui.sel = scol + (rows > 0 ? rows - 1 : 0);
+    } else if (g_ui.sel < scol || g_ui.sel >= scol + rows) {
+        /* A physical control moved the selection: the page jumps to follow it
+         * across the WHOLE list (never trapped at the visible-page edge). */
         if (g_ui.sel < scol) scol = g_ui.sel;
         if (g_ui.sel >= scol + rows) scol = g_ui.sel - rows + 1;
-        if (scol > n - rows) scol = n - rows > 0 ? n - rows : 0;
-        if (scol < 0) scol = 0;
+        scol = scol < 0 ? 0 : scol > n - rows ? (n - rows > 0 ? n - rows : 0) : scol;
         g_ui.br_px = (float)(scol * rh); off = 0; brpx = (float)(scol * rh);
-    } else if (g_ui.br_drag && g_ui.sel < scol) g_ui.sel = scol;   /* finger drag: keep on-screen only */
-    else if (g_ui.br_drag && g_ui.sel >= scol + rows) g_ui.sel = scol + (rows > 0 ? rows - 1 : 0);
+    }
     g_ui.scroll = scol;
     float s = rh / 50.f;
     int f1 = big ? 24 : 20, f2 = big == 2 ? 17 : 15, fb = big == 2 ? 30 : 24;
@@ -3605,18 +3608,21 @@ static void draw_settings(void) {
      * is visible.  Only a finger drag owns the view position (set_px) and
      * keeps the selection on-screen. */
     if (g_ui.set_sel < 0) g_ui.set_sel = 0; else if (g_ui.set_sel >= nsettings) g_ui.set_sel = nsettings - 1;
-    /* Only when the selection sits outside the visible window (a controller
-     * pushed it past the page edge) does the page jump to follow it.  Inside
-     * the window / during a coast the fractional offset is left untouched. */
-    int need = g_ui.set_sel < scol || g_ui.set_sel >= scol + rows;
-    if (need) {
+    if (g_ui.set_drag) {
+        /* A live finger drag owns the view 1:1: the page must NEVER jump to
+         * follow the selection (which falls out of view as you scroll past it),
+         * or the drag fights the finger and locks.  Pull the selection onto the
+         * screen instead, silently. */
+        if (g_ui.set_sel < scol) g_ui.set_sel = scol;
+        else if (g_ui.set_sel >= scol + rows) g_ui.set_sel = scol + rows - 1;
+    } else if (g_ui.set_sel < scol || g_ui.set_sel >= scol + rows) {
+        /* A physical control moved the selection: the page jumps to follow it
+         * across the WHOLE list (never trapped at the visible-page edge). */
         if (g_ui.set_sel < scol) scol = g_ui.set_sel;
         if (g_ui.set_sel >= scol + rows) scol = g_ui.set_sel - rows + 1;
-        if (scol > nsettings - rows) scol = nsettings - rows > 0 ? nsettings - rows : 0;
-        if (scol < 0) scol = 0;
+        scol = scol < 0 ? 0 : scol > nsettings - rows ? (nsettings - rows > 0 ? nsettings - rows : 0) : scol;
         g_ui.set_px = (float)(scol * row_h); off = 0; px = (float)(scol * row_h);
-    } else if (g_ui.set_drag && g_ui.set_sel < scol) g_ui.set_sel = scol;
-    else if (g_ui.set_drag && g_ui.set_sel >= scol + rows) g_ui.set_sel = scol + rows - 1;
+    }
     g_ui.set_scroll = scol;
     char b[64];
     for (int r = -1; r < rows; r++) {                  /* -1 pulls the row above into view during a scroll */

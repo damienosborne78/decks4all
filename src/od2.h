@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.38"
+#define OD2_VERSION "1.6.39"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -1209,6 +1209,7 @@ void        audio_buffer_press(int x, int x0, int x1);
 void        audio_buffer_release(void);
 int         audio_buffer_row(void);
 int         audio_lowlatency_row(void);
+int         settings_is_audio_buffer(int s);
 
 extern UiState g_ui;
 /* tempo analysis range (analysis.c): 0 = AUTO, else the lowest BPM of a one-octave range

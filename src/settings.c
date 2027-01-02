@@ -44,6 +44,7 @@ static const int SETTINGS_ORDER[] = {
     SET_KEYLOCK, SET_RANGE, SET_QUANTIZE, SET_QUANT_DIV, SET_PLAY_QUANT, SET_SYNC_LOCK,
     PAGE_CUE + 3, PAGE_CUE + 4, PAGE_CUE + 5, PAGE_CUE + 6, PAGE_CUE + 7, PAGE_CUE + 8, PAGE_CUE + 9,
     PAGE_AUDIO + 0, PAGE_AUDIO + 1, PAGE_AUDIO + 2, PAGE_AUDIO + 10,
+    PAGE_AUDIO + 11, PAGE_AUDIO + 12,   /* output buffer (latency) + low-latency */
     PAGE_GAIN + 0, PAGE_GAIN + 1, PAGE_GAIN + 2, PAGE_GAIN + 3, PAGE_GAIN + 4, PAGE_GAIN + 5, PAGE_GAIN + 6, PAGE_GAIN + 7, PAGE_GAIN + 8, PAGE_GAIN + 9, PAGE_GAIN + 10, PAGE_GAIN + 11, PAGE_GAIN + 12, PAGE_GAIN + 13,
     PAGE_LINK + 0, PAGE_LINK + 1, PAGE_LINK + 2, PAGE_LINK + 3, PAGE_LINK + 4, PAGE_LINK + 5, PAGE_LINK + 6, PAGE_LINK + 7, PAGE_LINK + 8,
     PAGE_MAPPING, SET_FX_AU, SET_FX_AD, SET_FX_BU, SET_FX_BD,
@@ -67,7 +68,7 @@ int settings_tab_count(void) { return NSETTABS; }
 int settings_tab_of(int s) {
     if (s >= PAGE_LAYOUT && s < PAGE_LAYOUT + NLAYOUTROWS) return (s - PAGE_LAYOUT) < 8 ? 4 : 11;
     if (s >= PAGE_CUE + 3 && s <= PAGE_CUE + 9) return 2;
-    if (s >= PAGE_AUDIO && s < PAGE_AUDIO + 11) return 1;
+    if (s >= PAGE_AUDIO && s < PAGE_AUDIO + NAUDIO) return 1;
     if (s >= PAGE_GAIN && s < PAGE_GAIN + NGAINROWS) return 3;
     if (s >= PAGE_LINK && s < PAGE_LINK + LINK_ROWS) return 0;
     if (s == PAGE_MAPPING || (s >= SET_FX_AU && s <= SET_FX_BD)) return 6;
@@ -152,7 +153,7 @@ static const char *NAMES[NSETTINGS] = {       /* the list's labels, by row (od2.
 const char *BACKDROP_NAMES[NBACKDROPS] = { "GRADIENT", "BUBBLES", "PILLS", "BEACH", "UNDERWATER", "SMILEY" };
 static int page_id(int i, int *page, int *row) {
     if (i >= PAGE_GAIN && i < PAGE_GAIN + NGAINROWS) { *page=PAGE_GAIN; *row=i-PAGE_GAIN; return 1; }
-    if (i >= PAGE_AUDIO && i < PAGE_AUDIO + 11) { *page=PAGE_AUDIO; *row=i-PAGE_AUDIO; return 1; }
+    if (i >= PAGE_AUDIO && i < PAGE_AUDIO + NAUDIO) { *page=PAGE_AUDIO; *row=i-PAGE_AUDIO; return 1; }
     if (i >= PAGE_CUE + 3 && i <= PAGE_CUE + 9) { *page=PAGE_AUDIO; *row=i-PAGE_CUE; return 1; }
     if (i >= PAGE_LINK && i < PAGE_LINK + LINK_ROWS) { *page=PAGE_LINK; *row=i-PAGE_LINK; return 1; }
     if (i >= PAGE_STEMS && i < PAGE_STEMS + NSTEMROWS) { *page=PAGE_STEMS; *row=i-PAGE_STEMS; return 1; }
@@ -607,6 +608,12 @@ int audio_row_count(void) {
 int audio_buffer_row(void)   { return audio_row_count() - 2; }
 int audio_lowlatency_row(void){ return audio_row_count() - 1; }
 const char *audio_row_name(int i) {
+    /* Fixed tab rows 11/12 are the device-tail rows in every mode (the AUDIO
+     * OUTPUTS tab lists them directly, so they must render even in modes whose
+     * sub- page collapses below 12 rows).  The dynamic audio_buffer_row() tail
+     * matches them in stereo but relocates in QUAD/TWO sub- pages. */
+    if (i == 11) return "Output buffer (latency)";
+    if (i == 12) return "Low-latency output";
     if (i<0 || i>=audio_row_count()) return "";
     if (i == audio_buffer_row()) return "Output buffer (latency)";
     if (i == audio_lowlatency_row()) return "Low-latency output";
@@ -636,6 +643,12 @@ static int buffer_step(int cur, int dir) {
 }
 
 void audio_row_value(int i, char *b, size_t n) {
+    if (i == 11) {
+        int r = g_eng.rate > 0 ? g_eng.rate : 44100;
+        snprintf(b, n, "%d samples  (%d ms)", g_set.out_buffer, (int)((double)g_set.out_buffer * 1000 / r));
+        return;
+    }
+    if (i == 12) { snprintf(b, n, "%s", g_set.low_latency ? "ON" : "OFF"); return; }
     if (i == audio_buffer_row()) {
         int r = g_eng.rate > 0 ? g_eng.rate : 44100;
         snprintf(b, n, "%d samples  (%d ms)", g_set.out_buffer, (int)((double)g_set.out_buffer * 1000 / r));
@@ -721,8 +734,21 @@ void audio_apply_routing(void) {
     else engine_routing_apply(g_set.out_dev, g_set.cue_dev);
 }
 
+/* True for the AUDIO tab's output-buffer table row (rendered as a live
+ * horizontal slider).  PAGE_AUDIO lives only in settings.c, so this is the
+ * single cross-file predicate. */
+int settings_is_audio_buffer(int s) { return s == PAGE_AUDIO + 11; }
+
 void audio_row_change(int i, int dir) {
-    if (i<0 || i>=audio_row_count()) return;
+    if (i < 0 || (i >= audio_row_count() && i != 11 && i != 12)) return;
+    if (i == 11) {                    /* fixed tab row: output buffer (latency) */
+        g_set.out_buffer = buffer_step(g_set.out_buffer, dir);
+        g_eng.block = g_set.out_buffer;
+        audio_apply_routing();
+        ui_toast("BUFFER %d samples (%d ms)", g_set.out_buffer, (int)((double)g_set.out_buffer * 1000 / (g_eng.rate > 0 ? g_eng.rate : 44100)));
+        return;
+    }
+    if (i == 12) { g_set.low_latency = !g_set.low_latency; audio_apply_routing(); return; }
     /* The per-device tail rows exist in every mode; handle them before the
      * mode-specific device rows (whose index range overlaps in QUAD/TWO). */
     if (i == audio_buffer_row()) {

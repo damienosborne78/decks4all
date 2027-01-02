@@ -3655,12 +3655,23 @@ static void draw_settings(void) {
         }
         int ty = y + (row_h - 3 - 24) / 2;
         text(F_SEMI, 20, 22, ty, sel ? TEXT : DIM, settings_name(i));
-        settings_value(i, b, sizeof b);
-        float vw = text_w(F_BOLD, 20, b);
-        Col vc = sel ? DECKC[fxrow ? (i - SET_FX_AU) / 2 : 0] : TEXT;
-        int vx = SCREEN_W - 50;
-        text_r(F_BOLD, 20, vx, ty, vc, b);
-        if (sel) { text(F_BOLD, 20, vx - vw - 26, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
+        if (settings_is_audio_buffer(i)) {              /* output buffer: a live slider */
+            const int rx0 = 220, rx1 = SCREEN_W - 60, rw = rx1 - rx0;
+            float frac = (float)(g_set.out_buffer - 64) / (4096 - 64);
+            int bx = rx0 + (int)(frac * rw);
+            col(LINE); fill(rx0, y + row_h - 3 - 12, rw, 4);
+            col(DECKC[0]); fill(bx - 3, y + row_h - 3 - 17, 6, 14);
+            int r = g_eng.rate > 0 ? g_eng.rate : 44100;
+            snprintf(b, sizeof b, "%d ms", (int)((double)g_set.out_buffer * 1000 / r));
+            text_r(F_BOLD, 17, SCREEN_W - 12, ty, sel ? DECKC[0] : TEXT, b);
+        } else {
+            settings_value(i, b, sizeof b);
+            float vw = text_w(F_BOLD, 20, b);
+            Col vc = sel ? DECKC[fxrow ? (i - SET_FX_AU) / 2 : 0] : TEXT;
+            int vx = SCREEN_W - 50;
+            text_r(F_BOLD, 20, vx, ty, vc, b);
+            if (sel) { text(F_BOLD, 20, vx - vw - 26, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
+        }
         if (i == SET_PALETTE || i == SET_WAVE) {        /* swatches: decks + background + panel / the three bands */
             Col sw[4] = { DECKC[0], DECKC[1], BG, PANEL }, ww[3] = { W_LOW, W_MID, W_HIGH };
             int n = i == SET_PALETTE ? 4 : 3;

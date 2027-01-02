@@ -1689,6 +1689,7 @@ static float ss_y0;                      /* finger y at finger-down, screen frac
 static float ss_tot;                     /* total travel, px */
 static Uint32 ss_last_t;
 static int ss_tx, ss_ty;                 /* finger-down position, px (for a tap) */
+static int ss_buf;                       /* finger is dragging the output-buffer slider (AUDIO tab) */
 static int settings_row_px(void) {                   /* ui.c draw_settings row h */
     return SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40;
 }
@@ -1745,12 +1746,25 @@ void settings_cancel_coast(void) {
 }
 static void settings_swipe(const SDL_TouchFingerEvent *e) {
     if (g_ui.sub || g_bd.open || g_ed.open) return;    /* only the settings main list */
+    if (g_ui.set_tab == 1 && ss_buf && e->type != SDL_FINGERDOWN) {
+        /* The finger grabbed the output-buffer slider: horizontal drags the
+         * rail live (opens the device), the list never scrolls or taps. */
+        if (e->type == SDL_FINGERUP) {
+            ss_buf = 0; ss_finger = 0; g_ui.set_drag = 0; audio_buffer_release();
+        } else {
+            audio_buffer_press((int)(e->x * SCREEN_W), 220, SCREEN_W - 60);
+        }
+        return;
+    }
     if (e->type == SDL_FINGERDOWN) {
         ss_finger = 1; ss_touch = e->touchId;
         ss_y0 = e->y * SCREEN_H; ss_last_y = ss_y0;
         ss_grab_px = g_ui.set_px; ss_tot = 0; ss_vel_y = 0; ss_last_t = e->timestamp;
         ss_tx = (int)(e->x * SCREEN_W); ss_ty = (int)(e->y * SCREEN_H);
         g_ui.set_drag = 1;
+        /* On the AUDIO tab, grabbing the buffer row engages the live slider. */
+        int r = ui_settings_row_at(ss_ty);
+        ss_buf = (r >= 0 && settings_is_audio_buffer(settings_row_at(r)));
         return;
     }
     if (!ss_finger || ss_touch != e->touchId) return;

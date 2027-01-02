@@ -268,12 +268,59 @@ static double refine_t(const float *o, int n, double T, double span, double *sco
     return bt;
 }
 
+static int cmp_f(const void *a, const void *b);
+static int cmp_d(const void *a, const void *b);
+
 /* how much of the beat's onset energy sits on the off-beat (half a beat later) */
 static double offbeat_ratio(const float *o, int n, double T) {
     double s[96]; fold_hist(o, n, 60 * ENV_RATE / T, 96, s);
     int i = 0; for (int b = 1; b < 96; b++) if (s[b] > s[i]) i = b;
     double off = 0; for (int d = -3; d <= 3; d++) { double v = s[(i + 48 + d + 96) % 96]; if (v > off) off = v; }
     return s[i] > 0 ? off / s[i] : 0;
+}
+
+/* Fraction of the beats at tempo T that carry a REAL kick attack, i.e. a
+ * low-band onset at least as loud as a fixed share of the median kick.  A
+ * 4-on-the-floor track reads ~1.0 (a full kick on every beat); a track whose
+ * true tempo is half of T reads ~0.5 (a full kick only on every OTHER beat —
+ * the odd beats carry only weak sub-kick residue like lpf-ring of a closed
+ * hat, never a full attack).  That is the discriminator that lets the octave
+ * resolve DOWN as well as up.  A plain "onset > 0" test would count those
+ * weak hat transients as beats and read ~1.0 (which is exactly what fooled
+ * the earlier density gate), so each beat must clear a fraction of the median
+ * low-band attack to count as a real kick.  Returns a NaN guard of 1 when there
+ * are too few beats to judge. */
+static double beat_density(const float *ol, int n, double T, double *phase_out) {
+    double P = 60 * ENV_RATE / T, ph = 0;
+    fold_score(ol, n, P, 100, &ph);
+    if (phase_out) *phase_out = ph;
+    int W = (int)(P * 0.18), nb = (int)(n / P);
+    if (nb < 8) return 1;
+    double *pk = malloc(nb * sizeof(double));
+    for (int k = 0; k < nb; k++) {
+        long c = (long)lround(ph + k * P);
+        double peak = 0;
+        for (long i = c - W; i <= c + W; i++)
+            if (i >= 0 && i < n && ol[i] > peak) peak = ol[i];
+        pk[k] = peak;
+    }
+    /* Reference is the loudest beat attack in the track (a real kick).
+     * Memo: the median sits on top of the mixed peak in a 50/50 kick/empty
+     * split and makes both extremes misjudge, so it is a bad foundation. */
+    double ref = 0; for (int k = 0; k < nb; k++) if (pk[k] > ref) ref = pk[k];
+    int beat = 0, hit = 0;
+    for (int k = 0; k < nb; k++) {
+        long c = (long)lround(ph + k * P);
+        if (c - W < 0 || c + W >= n) continue;
+        beat++;
+        /* a real kick is within a third of the loudest kick in the track; a
+         * hat's lpf-ring, open-hat tail or off-beat bleed sits far below it.
+         * (A max reference -- not p90 -- because a sparser grid where only
+         * every other beat is a kick must not let the quieter residues count.) */
+        if (ref > 0 && pk[k] >= ref * 0.30) hit++;
+    }
+    free(pk);
+    return beat > 0 ? (double)hit / beat : 1;
 }
 
 _Atomic int g_bpm_lo;                                     /* 0 = AUTO */
@@ -285,6 +332,10 @@ static double acf_at(const double *acf, int len, double L) {      /* linear inte
 
 static int cmp_f(const void *a, const void *b) {
     float x = *(const float *)a, y = *(const float *)b;
+    return (x > y) - (x < y);
+}
+static int cmp_d(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
     return (x > y) - (x < y);
 }
 
@@ -645,7 +696,31 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
             while (bb < lo) bb *= 2;
             while (bb >= 2 * lo) bb /= 2;
             if (bb != b0) bb = refine_t(o, n, bb, 0.003, NULL);
-        } else if (2 * bb <= TMAX) {
+        } else {
+            /* Halving: the family clamp above pushes every candidate up into
+             * 88-176, so a genuinely slow track (downtempo, slow house, chill,
+             * some hip-hop) lands one octave HIGH (e.g. 70 -> 140) and the
+             * doubling check below can never bring it back down.  Mirror
+             * Traktor's octave resolution and test the DOWN octave too.
+             *
+             * A track whose true tempo is bb/2 has a kick on every OTHER beat
+             * of the bb grid (beat_density ~0.5: the odd beats carry no kick),
+             * while at bb/2 a kick sits on just about every beat (~1.0).  This
+             * cannot fire on a true fast track (density ~1.0 there) nor chain
+             * down a 4-on-the-floor four times (each step must show the same
+             * every-other-beat emptiness).  Require the half to fold at least
+             * nearly as sharp, so a sparse but genuinely-fast drum break that
+             * happens to thin out is not misread. */
+            double den = beat_density(ol, n, bb, NULL);
+            double s_half, s_cur; refine_t(ol, n, bb / 2, 0.003, &s_half); refine_t(ol, n, bb, 0.003, &s_cur);
+            int halve = bb / 2 >= 40 && den < 0.65 &&
+                        beat_density(ol, n, bb / 2, NULL) > 0.85 &&
+                        s_half >= 0.8 * s_cur;
+            if (getenv("OD2_DEBUG_TEMPO"))
+                fprintf(stderr, "  octave half %.2f: kick density %.2f (half %.2f), fold %.2f vs %.2f -> %s\n",
+                        bb, den, beat_density(ol, n, bb / 2, NULL), s_half, s_cur, halve ? "half" : "keep");
+            if (halve) bb = refine_t(o, n, bb / 2, 0.003, NULL);
+            else if (2 * bb <= TMAX) {
             double sl, sl2, rl = offbeat_ratio(ol, n, bb);
             refine_t(ol, n, bb, 0.003, &sl); refine_t(ol, n, 2 * bb, 0.003, &sl2);
             double gk = sl > 0 ? sl2 / sl : 0;
@@ -689,6 +764,7 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
             if (2*bb > 200 && gk < 1.20 && !(comb_S >= 0.85 && comb_G >= 1.15)) dbl = 0;
             if (getenv("OD2_DEBUG_TEMPO")) fprintf(stderr, "  octave check %.2f: off-beat kick %.3f, gain %.4f -> %s\n", bb, rl, gk, dbl ? "double" : "keep");
             if (dbl) bb = refine_t(o, n, 2 * bb, 0.003, NULL);
+            }
         }
     }
 

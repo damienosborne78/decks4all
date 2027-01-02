@@ -375,12 +375,17 @@ static double whole_bpm(const float *f, int fn, const float *o, int n, double fb
     double d0 = grid_drift(f, fn, o, n, fb, duration);
     int dbg = getenv("OD2_DEBUG_TEMPO") != NULL;
     if (dbg) fprintf(stderr, "  whole: %.4f drifts %.1f ms\n", fb, d0 * 1000);
-    /* 1. the neighbours, nearest first */
+    /* 1. the neighbours, nearest first.
+     * Snap window is 0.75 BPM: swung / recorded-loose funk-land tracks can land
+     * ~0.5 BPM off a whole tempo (the beat grid averages the swing), and it still
+     * must lock to the kicks within 20 ms and no worse than the decimal -- so a
+     * genuinely decimal tempo (live drummers, tape wobble) still drifts against
+     * every candidate and keeps its decimals. */
     double c1 = round(fb), c2 = fb < c1 ? c1 - 1 : c1 + 1;
     double near[2] = { c1, c2 };
     for (int i = 0; i < 2; i++) {
         double c = near[i];
-        if (fabs(c - fb) > 0.35) continue;
+        if (fabs(c - fb) > 0.75) continue;
         double d = grid_drift(f, fn, o, n, c, duration);
         if (dbg) fprintf(stderr, "  whole: %.0f drifts %.1f ms\n", c, d * 1000);
         if (d <= d0 + 0.006 && d < 0.020) return c;

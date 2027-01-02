@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.6.51
+
+**Fix: BPM snap now reaches swung / loose-funk tracks that landed half a beat
+off a whole tempo.**
+
+Some slower, swung tracks (e.g. "Pushin' On" by Quantic Soul Orchestra) read a
+BPM with decimals (104.5) even though the track is really a whole tempo (105).
+The beat-grid detector averages the swing, so it lands ~0.5 BPM off the true
+tempo. The whole-number snap only reached candidates within 0.35 BPM, so it
+could never pull a 104.5 result back to 105 — and the per-track "Re-analyse"
+menu (which only forces the BPM range) couldn't fix it either.
+
+Fix: widen the snap window to 0.75 BPM. The candidate still has to lock to the
+kicks within 20 ms and no worse than the decimal result, so a genuinely decimal
+tempo (live drummers, tape wobble) still drifts against every candidate and
+keeps its decimals. Verified on real tracks: Pushin' On now reads 105.000
+(was 104.478, ~1 s drift over the track), Sweet Harmony 102.000 (was 101.585),
+and 9 other diverse tracks across DnB/house/techno/psy/chill are unchanged.
+
 ## 1.6.50
 
 **New: hot cues are now embedded in the music file itself (Serato Markers2).**

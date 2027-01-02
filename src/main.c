@@ -1679,43 +1679,58 @@ static void browse_swipe(const SDL_TouchFingerEvent *e) {
     g_last_input = now_seconds();
 }
 
-/* Settings screen: a vertical finger swipe scrolls the visible list, one row
- * per thumb-step, natural direction -- sliding down moves the selection down
- * (towards later rows), matching the browse list and losing the "upside down"
- * feel the plain wheel had.  The tap is still a normal row click. */
+/* Settings screen: a true anchored scroll, the industry-standard single-finger
+ * gesture -- press and hold on the list, then drag; the list follows the finger
+ * pixel-for-pixel (native 1:1, "content anchored to the finger" per Material),
+ * and a flick coasts on with momentum after the finger lifts.  A touch that
+ * never moved is a normal row tap. */
 #define SS_TAP_PX 20
 static int ss_finger;
 static SDL_TouchID ss_touch;
-static float ss_last_y, ss_acc;
-static int ss_pen, ss_py;
-static float ss_tot;
-static int settings_row_px(void) {                       /* ui.c draw_settings row h */
+static float ss_last_y, ss_vel_y;        /* last finger y (screen px) + sampled velocity */
+static float ss_grab_px;                 /* set_px captured at finger-down */
+static float ss_y0;                      /* finger y at finger-down, screen fraction */
+static float ss_tot;                     /* total travel, px */
+static Uint32 ss_last_t;
+static int ss_tx, ss_ty;                 /* finger-down position, px (for a tap) */
+static int settings_row_px(void) {                   /* ui.c draw_settings row h */
     return SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40;
 }
+static void settings_tap(int x, int y) {             /* a clean tap on the settings list */
+    int i = ui_settings_row_at(y);
+    if (i >= 0) { g_ui.set_sel = i; settings_press(x < SCREEN_W / 4 ? B_LEFT : B_A); }
+}
 static void settings_swipe(const SDL_TouchFingerEvent *e) {
+    if (g_ui.sub || g_bd.open || g_ed.open) return;    /* only the settings main list */
     if (e->type == SDL_FINGERDOWN) {
-        ss_finger = 1; ss_touch = e->touchId; ss_last_y = e->y; ss_acc = 0;
-        ss_pen = 1; ss_py = (int)(e->y * SCREEN_H); ss_tot = 0;
+        ss_finger = 1; ss_touch = e->touchId;
+        ss_y0 = e->y * SCREEN_H; ss_last_y = ss_y0;
+        ss_grab_px = g_ui.set_px; ss_tot = 0; ss_vel_y = 0; ss_last_t = e->timestamp;
+        ss_tx = (int)(e->x * SCREEN_W); ss_ty = (int)(e->y * SCREEN_H);
+        g_ui.set_drag = 1;
         return;
     }
     if (!ss_finger || ss_touch != e->touchId) return;
-    if (e->type == SDL_FINGERUP) { ss_finger = 0; ss_pen = 0; return; }
-    if (g_ui.sub || g_bd.open || g_ed.open) return;      /* only the settings main list */
-    float dy = (e->y - ss_last_y) * SCREEN_H;
+    if (e->type == SDL_FINGERUP) {
+        ss_finger = 0; g_ui.set_drag = 0;
+        if (ss_tot < SS_TAP_PX) settings_tap(ss_tx, ss_ty);   /* a tap: open / change the touched row */
+        else if (ss_vel_y != 0) g_ui.set_vel = ss_vel_y;       /* a flick: momentum coast */
+        return;
+    }
+    float y = e->y * SCREEN_H;
+    float dy = y - ss_last_y;
     ss_tot += fabsf(dy);
-    if (ss_tot >= SS_TAP_PX) ss_pen = 0;                 /* became a swipe: not a tap */
-    ss_last_y = e->y;
-    int rh = settings_row_px(); if (rh <= 0) return;
-    ss_acc += dy;
-    int n = settings_visible_count(); if (n <= 0) return;
-    while (ss_acc >= rh) { ss_acc -= rh; g_ui.set_sel = (g_ui.set_sel + 1) % n; }
-    while (ss_acc <= -rh) { ss_acc += rh; g_ui.set_sel = (g_ui.set_sel + n - 1) % n; }
+    float dt = (e->timestamp - ss_last_t); if (dt < 1) dt = 1;
+    ss_vel_y = dy * 1000.f / dt;                       /* px per second, for the coast */
+    ss_last_y = y; ss_last_t = e->timestamp;
+    g_ui.set_px = ss_grab_px + (ss_y0 - y);            /* list follows the finger 1:1 */
+    g_ui.set_vel = 0;                                  /* dragged, not coasting */
     g_last_input = now_seconds();
 }
 
 static void wave_touch(const SDL_TouchFingerEvent *e) {
     if (e->type == SDL_FINGERDOWN) {
-        /* settings: natural swipe scrolls the visible list */
+        /* settings: anchored finger-drag scrolls the visible list */
         if (g_ui.settings && !g_ed.open) { settings_swipe(e); return; }
         /* browse: a swipe scrolls the list */
         if (g_ui.browser && !g_ui.settings && !g_ed.open) { browse_swipe(e); return; }
@@ -1797,7 +1812,22 @@ static int cue_level_hold(int b, Uint32 now) {
     return 1;
 }
 
-/* continuous controls, every frame */
+/* Continuous controls, every frame. */
+static void settings_tick(float dt) {
+    if (!g_ui.set_drag && fabsf(g_ui.set_vel) > 0.5f) {
+        int rh = settings_row_px();
+        g_ui.set_px += g_ui.set_vel * dt;
+        g_ui.set_vel *= powf(0.12f, dt);           /* exponential friction: ~12%/s retain, a native-feel 1.5-2 s coast */
+        if (fabsf(g_ui.set_vel) < (double)0.001f) g_ui.set_vel = 0;   /* stop below the feel threshold */
+        int n = settings_visible_count();
+        if (n > 0 && rh > 0) {
+            g_ui.set_sel = (int)(g_ui.set_px / rh + 0.5f);
+            if (g_ui.set_sel < 0) g_ui.set_sel = 0;
+            if (g_ui.set_sel >= n) g_ui.set_sel = n - 1;
+        }
+    }
+}
+
 static void continuous(float dt) {
     Uint32 now = SDL_GetTicks();
     float st[4] = { axis(0), axis(1), axis(2), axis(3) };
@@ -1904,32 +1934,31 @@ static void continuous(float dt) {
         }
         editor_continuous(dt, st);
     }
-    else if (g_ui.settings && g_ui.sub) {
+    else if (g_ui.settings) {
+        int nav = g_ui.sub ? (g_ui.sub==1 ? NACT : g_ui.sub==4 ? NGAINROWS : g_ui.sub==5 ? NSTEMROWS :
+                              g_ui.sub==6 ? NLAYOUTROWS : g_ui.sub==7 ? LINK_ROWS : g_ui.sub==8 ? DVS_ROWS : audio_row_count())
+                           : settings_visible_count();
+        static int last_sub;
+        if (g_ui.sub != last_sub) { g_ui.set_vel = 0; g_ui.set_drag = 0; last_sub = g_ui.sub; }   /* entering/exiting a submenu: stop any coast */
         if (g_ui.map_wait && SDL_GetTicks() > g_ui.map_wait_until) { g_ui.map_wait = 0; ui_toast("No button pressed -- nothing changed"); }
         if (!g_ui.map_wait && mapping_midi_learning() <= 0)
             for (int b = B_UP; b <= B_RIGHT; b++) {
-                if (g_ui.sub == 2 && g_ui.sub_sel == 6 && cue_level_hold(b, now)) continue;
-                if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 90) {
+                if (g_ui.sub && g_ui.sub == 2 && g_ui.sub_sel == 6 && cue_level_hold(b, now)) continue;
+                if (g_ui.sub && settings_is_cue_level(settings_row_at(g_ui.set_sel)) && cue_level_hold(b, now)) continue;
+                if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 120) {
                     g_repeat_at[b] = now;
-                    int n = g_ui.sub == 1 ? NACT : g_ui.sub == 4 ? NGAINROWS : g_ui.sub == 5 ? NSTEMROWS : g_ui.sub == 6 ? NLAYOUTROWS : g_ui.sub == 7 ? LINK_ROWS : g_ui.sub == 8 ? DVS_ROWS : audio_row_count();
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
-                    if (b <= B_DOWN) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? n - 1 : 1)) % n;
-                    else if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
-                    else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                    if (b <= B_DOWN) {
+                        if (g_ui.sub) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? nav - 1 : 1)) % nav;
+                        else g_ui.set_sel = (g_ui.set_sel + (b == B_UP ? nav - 1 : 1)) % nav;   /* note: display-row index, never NSETTINGS */
+                    } else if (g_ui.sub) {
+                        if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                        else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
+                        else settings_change(settings_row_at(g_ui.set_sel), b == B_LEFT ? -1 : 1);
+                    } else settings_change(settings_row_at(g_ui.set_sel), b == B_LEFT ? -1 : 1);
                 }
             }
-    } else if (g_ui.settings) {
-        for (int b = B_UP; b <= B_RIGHT; b++)
-            if (settings_is_cue_level(settings_row_at(g_ui.set_sel)) && cue_level_hold(b, now)) continue;
-            else if (g_held[b] && now - g_down_at[b] > 350 && now - g_repeat_at[b] > 120) {
-                g_repeat_at[b] = now;
-                /* set_sel is a display-row index.  The visible list is a
-                 * filtered/reordered projection of the setting enum, so it
-                 * must never be wrapped using NSETTINGS (the enum count). */
-                int n = settings_visible_count();
-                if (b <= B_DOWN) g_ui.set_sel = (g_ui.set_sel + (b == B_UP ? n - 1 : 1)) % n;
-                else settings_change(settings_row_at(g_ui.set_sel), b == B_LEFT ? -1 : 1);
-            }
+        if (g_ui.set_drag || g_ui.set_vel != 0) settings_tick(dt);   /* momentum coast on the top-level list */
     } else if (g_ui.browser) {
         for (int b = B_UP; b <= B_DOWN; b++)
             if (g_held[b] && !g_held[B_SELECT] && now - g_down_at[b] > 300 && now - g_repeat_at[b] > 55) {
@@ -2895,7 +2924,14 @@ int main(int argc, char **argv) {
                         else if (y>SCREEN_H-48) settings_press(x<SCREEN_W/2?B_UP:B_DOWN);
                         else if (!sub) {
                             int i=ui_settings_row_at(y);
-                            if (i>=0) { g_ui.set_sel=i; settings_press(x<SCREEN_W/4?B_LEFT:B_A); }
+                            if (i>=0) {
+                                g_ui.set_sel=i;
+                                /* On a finger-touch the swipe handler owns the row: it
+                                 * fires open/change on a clean tap and scrolls on a drag,
+                                 * so don't act here or a drag would trip the row.  A real
+                                 * mouse (different `which`) still acts immediately. */
+                                if (e.button.which != SDL_TOUCH_MOUSEID) settings_press(x<SCREEN_W/4?B_LEFT:B_A);
+                            }
                         } else if (sub==2) {
                             int i=(y-56)/audio_row_height();
                             if (y>=56 && i<audio_row_count()) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }

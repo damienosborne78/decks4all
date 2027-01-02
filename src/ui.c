@@ -3565,20 +3565,29 @@ static void draw_settings(void) {
                x + w / 2, y + 5, active ? TEXT : DIM, settings_tab_name(t));
     }
     /* A scrolling list: the visible row count comes from the screen height,
-     * so other resolutions only change how many rows show at once. */
+     * so other resolutions only change how many rows show at once.  The list
+     * scrolls continuously -- set_px holds a sub-row pixel offset during a
+     * finger drag and the momentum coast -- so a drag anchors 1:1 to the
+     * finger like a native list rather than jumping row to row. */
     const int top = 42 + tab_rows * 28 + 8, row_h = SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40, hint_y = SCREEN_H - 44;
     const int help_h = SCREEN_H >= 600 ? 104 : 76, help_y = hint_y - help_h, bottom = help_y - 8;
     int nsettings = settings_visible_count();
     int rows = (bottom - top) / row_h; if (rows < 1) rows = 1; if (rows > nsettings) rows = nsettings;
-    if (g_ui.set_sel < g_ui.set_scroll) g_ui.set_scroll = g_ui.set_sel;
-    if (g_ui.set_sel >= g_ui.set_scroll + rows) g_ui.set_scroll = g_ui.set_sel - rows + 1;
-    if (g_ui.set_scroll > nsettings - rows) g_ui.set_scroll = nsettings - rows;
-    if (g_ui.set_scroll < 0) g_ui.set_scroll = 0;
+    /* continuous scroll position (px, 0 = top of the visible list) */
+    float maxpx = (nsettings > rows) ? (nsettings - rows) * row_h : 0;
+    float px = g_ui.set_px; if (px < 0) px = 0; if (px > maxpx) px = maxpx;
+    int scol = (int)(px / row_h), off = (int)px - scol * row_h;   /* row + sub-row flick offset */
+    g_ui.set_scroll = scol;
+    if (g_ui.set_sel < scol) g_ui.set_sel = scol;
+    if (g_ui.set_sel >= scol + rows) g_ui.set_sel = scol + rows - 1;
     char b[64];
-    for (int r = 0; r < rows; r++) {
-        int row = g_ui.set_scroll + r;
+    for (int r = -1; r < rows; r++) {                  /* -1 pulls the row above into view during a scroll */
+        int row = scol + r;
+        if (row < 0 || row >= nsettings) continue;
         int i = settings_row_at(row);
-        int y = top + r * row_h, sel = row == g_ui.set_sel;
+        int y = top - off + r * row_h;
+        if (y + row_h - 3 <= top || y >= bottom) continue;   /* clip to the list area */
+        int sel = row == g_ui.set_sel;
         if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
         int fxrow = i >= SET_FX_AU && i <= SET_FX_BD;

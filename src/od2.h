@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.51"
+#define OD2_VERSION "1.6.52"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -267,6 +267,7 @@ static inline int grid_beat_in_bar(long k, int phase) {
     return (int)((k % 4 + phase + 4) % 4);
 }
 void grid_apply_override(const char *dir, const char *path, AnalysisResult *r);
+void grid_refresh_override(const char *dir, const char *path, AnalysisResult *r);   /* re-analysis: refresh a stale decimal grid to a corrected whole bpm */
 int  cache_load(const char *cache_dir, const char *path, AnalysisResult *r);   /* applies a grid override */
 int  cache_load_raw(const char *cache_dir, const char *path, AnalysisResult *r);
 void cache_save(const char *cache_dir, const char *path, const AnalysisResult *r);

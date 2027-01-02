@@ -358,6 +358,32 @@ void grid_apply_override(const char *dir, const char *path, AnalysisResult *r) {
     }
 }
 
+/* Re-analysis entry point instead of grid_apply_override.  A hand-set grid
+ * placed while the analysis was still a wrong decimal (e.g. the 104.478 that
+ * older analysis produced for a genuinely 105 BPM track) stores that decimal
+ * as the grid's bpm -- and grid_apply_override then re-pins it over every
+ * later (now-corrected) analysis, so re-analyse can never fix it.  When the
+ * fresh analysis resolves to a WHOLE tempo that clearly disagrees with a
+ * DECIMAL override, refresh the override's bpm to the corrected value while
+ * keeping the user's downbeat (first_beat).  A deliberate whole-number grid,
+ * or a genuinely decimal tempo (analysis stays decimal), is never touched. */
+void grid_refresh_override(const char *dir, const char *path, AnalysisResult *r) {
+    double b, o;
+    if (!grid_override_load(dir, path, &b, &o)) return;      /* no override: nothing to do */
+    double rb = r->bpm, whole = round(rb);
+    int fresh_whole = fabs(rb - whole) < 0.02 && whole >= 30 && whole <= 300;
+    int stored_decimal = fabs(b - round(b)) > 0.02;
+    if (fresh_whole && stored_decimal && fabs(rb - b) >= 0.25) {
+        double bar = 4 * 60.0 / rb;
+        double nfb = fmod(o, bar); if (nfb < 0) nfb += bar;  /* keep the downbeat in bar 1 */
+        grid_override_save(dir, path, rb, nfb);
+        od2_log("grid: refreshed %s  %d BPM (was %.3f) keeping downbeat %.4f s", path, (int)round(rb), b, nfb);
+        r->bpm = rb; r->first_beat = nfb; r->bar_phase = 0; r->user_grid = 1;
+    } else {
+        grid_apply_override(dir, path, r);
+    }
+}
+
 int cache_load(const char *dir, const char *path, AnalysisResult *r) {
     if (cache_load_raw(dir, path, r) != 0) return -1;
     grid_apply_override(dir, path, r);

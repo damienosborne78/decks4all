@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.6.52
+
+**Fix: Re-analyse now corrects tracks whose BPM was pinned by a hand-set grid.**
+
+If you set a downbeat (SHIFT+NEURAL) while the analysis was still wrong, the
+grid saved that wrong BPM (e.g. 104.478 for a track that is really 105). Every
+later analysis computed the right value, but the saved grid override was
+re-applied on top, so Re-analyse could never fix it.
+
+Now, on re-analysis, when the fresh result is a confident WHOLE tempo that
+clearly disagrees with a DECIMAL grid override, the override's BPM is updated
+to the corrected value while keeping your placed downbeat. Deliberate
+whole-number grids (e.g. 104.000) and genuinely decimal tempos are never
+touched.
+
+**Fix (1.6.51, built together):** BPM snap window widened 0.35 -> 0.75 BPM so
+swung / loose-funk tracks that land half a beat off a whole tempo (beat grid
+averages the swing) can snap back -- e.g. Pushin' On is genuinely 105, was
+reported 104.478. Verified on 10 real tracks; 8 unchanged, Pushin' On and
+Sweet Harmony corrected to their true whole tempos.
+
 ## 1.6.51
 
 **Fix: BPM snap now reaches swung / loose-funk tracks that landed half a beat

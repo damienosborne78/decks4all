@@ -106,7 +106,10 @@ static int *fx_setting_slot(int setting) {
 int fx_cycle_step(int cur, int dir) {
     for (int i = 1; i < NFX; i++) {
         int n = dir >= 0 ? (cur + i) % NFX : (cur - i + NFX * NFX) % NFX;
-        if (n == FX_OFF || g_set.fx_en[n]) return n;
+        /* LPF / HPF live ONLY on the FILTER dial's dedicated block now -- they
+         * are never offered in the FX-section cycle, so the section can't
+         * shadow the knob's filter (or stack a second one on a slot). */
+        if (n == FX_OFF || (g_set.fx_en[n] && n != FX_LPF && n != FX_HPF)) return n;
     }
     return FX_OFF;
 }

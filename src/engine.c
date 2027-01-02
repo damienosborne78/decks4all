@@ -1023,6 +1023,9 @@ void engine_render(float *out, int frames) {
             double bpm = deck_bpm(d);
             fx_process(&d->fx[0], g_eng.fx_type[k][0], d->fx_amt[0], db, n, bpm, ph0, g_eng.rate);
             fx_process(&d->fx[1], g_eng.fx_type[k][1], d->fx_amt[1], db, n, bpm, ph0, g_eng.rate);
+            /* the deck FILTER dial's OWN filter block: LPF (1) or HPF (0), a
+             * third slot nobody else writes -- cycled FX can never move it. */
+            fx_process(&d->filt, g_eng.filt_type[k] ? FX_LPF : FX_HPF, d->filt_amt, db, n, bpm, ph0, g_eng.rate);
             hpf_run(d, db, n, g_eng.rate);
             /* PRE-FADER level meter: the channel sample here is after gain/EQ/FX
              * but before the channel fader and crossfader, which is where DJs
@@ -1465,10 +1468,15 @@ void engine_routing_apply(const char *master, const char *cue) {
 }
 
 static void fx_setup(void) {
-    for (int k = 0; k < 2; k++)
+    for (int k = 0; k < 2; k++) {
         for (int s = 0; s < 2; s++) fx_init(&g_eng.deck[k].fx[s], g_eng.rate);
+        fx_init_filter(&g_eng.deck[k].filt);              /* dedicated LPF/HPF for the FILTER dial */
+        g_eng.deck[k].filt_amt = 0;
+    }
     g_eng.fx_type[0][0] = g_eng.fx_type[1][0] = FX_HPF;
     g_eng.fx_type[0][1] = g_eng.fx_type[1][1] = FX_LPF;
+    atomic_store(&g_eng.filt_type[0], 0);
+    atomic_store(&g_eng.filt_type[1], 0);                /* HPF by default */
 }
 
 int engine_open(int want_rate, int block, int offline) {

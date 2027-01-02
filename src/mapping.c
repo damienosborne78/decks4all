@@ -797,10 +797,11 @@ static void action_value(int a, int v) {
     case ACT_XFADER: g_eng.xfade = x; break;
     case ACT_A_VOL: g_eng.deck[0].volume = x; break;
     case ACT_B_VOL: g_eng.deck[1].volume = x; break;
-    case ACT_A_FX: case ACT_B_FX: {                  /* deck FILTER dial = HPF on slot 0 only,
-                                                        so it never overlaps the FX section (slot 1) */
-        float f = (v - 64) / 63.f; if (fabsf(f) < 0.03f) f = 0; if (f < -1) f = -1;
-        g_midi_fx[a == ACT_B_FX] = f > 0 ? f : 0; break;   /* positive half = HPF */
+    case ACT_A_FX: case ACT_B_FX: {                  /* deck FILTER dial: signed, into its OWN dedicated
+                                                        LPF/HPF filter block (see filt_type / filt slot), so
+                                                        it never touches the FX-section's two slots. */
+        float f = (v - 64) / 63.f; if (fabsf(f) < 0.03f) f = 0; if (f < -1) f = -1; if (f > 1) f = 1;
+        g_midi_fx[a == ACT_B_FX] = f; break;         /* + = HPF, - = LPF */
     }
     case ACT_A_TEMPO: case ACT_B_TEMPO: {
         Deck *d = &g_eng.deck[a == ACT_B_TEMPO];

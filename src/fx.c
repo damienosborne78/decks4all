@@ -38,6 +38,14 @@ void fx_init(FxSlot *s, int rate) {
     s->rng = 0x12345678u ^ (uint32_t)(uintptr_t)s;
 }
 
+/* A filter-only slot needs none of the echo/roll/reverb buffers that a full
+ * FxSlot allocates, so a dedicated per-deck LPF/HPF costs almost nothing. */
+void fx_init_filter(FxSlot *s) {
+    memset(s, 0, sizeof *s);
+    s->type = -1; s->clear_pos = -1; s->f_fade = 1.f;
+    s->eb = NULL; s->ro = NULL; s->rb = NULL;
+}
+
 /* cutoff for the two filter effects; shared with the UI label */
 float fx_filter_hz(int type, float a) {
     if (a < 0) a = 0; if (a > 1) a = 1;

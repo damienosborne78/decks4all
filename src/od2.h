@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.34"
+#define OD2_VERSION "1.6.35"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -322,6 +322,7 @@ typedef struct FxSlot {
     uint32_t rng; float n_ic[2];                         /* noise */
 } FxSlot;
 void  fx_init(FxSlot *s, int rate);
+void  fx_init_filter(FxSlot *s);
 void  fx_process(FxSlot *s, int type, float amount, float *buf, int n, double bpm, double phase0, int rate);
 float fx_filter_hz(int type, float amount);
 float fx_division(float amount);
@@ -386,7 +387,9 @@ typedef struct Deck {
     int     follow;
     double  follow_err;           /* how far behind it is, averaged, seconds */
 
-    FxSlot  fx[2];                /* 0 stick up, 1 stick down */
+    FxSlot  fx[2];                /* 0 stick up, 1 stick down -- the FX section's slots */
+    FxSlot  filt;                 /* dedicated LPF/HPF filter, owned ONLY by the FILTER dial */
+    float   filt_amt;             /* smoothed dial amount 0..1, audio thread */
 
     /* 3-band EQ (isolator): knobs 0..1, 0.5 = 0 dB, 0 = kill, 1 = +6 dB */
     float   eq[3];                /* HI, MID, LOW -- written by MIDI / UI */
@@ -457,6 +460,7 @@ typedef struct Engine {
     float   vol_s[2];             /* smoothed deck volume (audio thread); one-poles after the fader,
                                      so fader steps ramp like the crossfader instead of stair-stepping */
     _Atomic int fx_type[2][2];    /* UI / remote selection read by audio callback */
+    _Atomic int filt_type[2];     /* permanent LPF/HPF filter (0 = HPF, 1 = LPF), owned by the FILTER dial */
     int     play_quant;           /* PLAY quantized while SYNC is on */
     int     stem_fade;            /* STEM_FADE_*: how fast a stem mutes / comes back */
     /* audio routing (see engine_routing_apply) */

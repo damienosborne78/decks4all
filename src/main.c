@@ -1930,7 +1930,6 @@ static void continuous(float dt) {
             if (fabsf(x) >= fabsf(y)) d->jog = x;
             else { d->jog = 0; mixmode_stick(d, k, reach_scale(k * 2 + 1, y), dt); }
             if (!d->jog) d->jog = mapping_jog(k);
-            ftarget = g_midi_fx[k];                        /* a MIDI FX knob still works */
         } else {
             if (layout_single_deck()) {
                 float rx=st[2], ry=st[3];
@@ -1946,7 +1945,18 @@ static void continuous(float dt) {
             if (fabsf(x) >= fabsf(y)) { d->jog = x; }
             else { d->jog = 0; if (!g_set.hc_mode[k]) ftarget = -reach_scale(k * 2 + 1, y); }
             if (!d->jog) d->jog=mapping_jog(k);
-            if (ftarget == 0) ftarget = g_midi_fx[k];          /* a MIDI FX knob, when the stick rests */
+        }
+        /* The deck FILTER dial drives its OWN dedicated LPF/HPF slot (filt),
+         * fully separate from the two FX-section slots below -- turning the
+         * knob can never be shadowed by a cycled FX, and the FX section can
+         * never be moved by the knob. */
+        {
+            float f = g_midi_fx[k];
+            if (f < -0.003f) f = -1; else if (f > 0.003f) f = 1; else f = 0;
+            atomic_store(&g_eng.filt_type[k], f > 0 ? 1 : 0);   /* 1 = LPF, 0 = HPF */
+            float want = fabsf(g_midi_fx[k]); if (want > 1) want = 1;
+            d->filt_amt += (want - d->filt_amt) * (dt * 18.f > 1 ? 1 : dt * 18.f);
+            if (d->filt_amt < 0.003f) d->filt_amt = 0;
         }
         /* the two effects are independent: a locked one holds (everywhere), the
          * other still follows the stick */

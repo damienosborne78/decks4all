@@ -1700,6 +1700,19 @@ static void settings_tap(int x, int y) {             /* a clean tap on the setti
     int i = ui_settings_row_at(y);
     if (i >= 0) { g_ui.set_sel = i; settings_press(x < SCREEN_W / 4 ? B_LEFT : B_A); }
 }
+static float settings_max_px(void) {                 /* same geometry as draw_settings */
+    int rh = settings_row_px(), n = settings_visible_count(), rows;
+    int top = 42 + ((settings_tab_count() + 6) / 7) * 28 + 8, hint_y = SCREEN_H - 44;
+    int help_h = SCREEN_H >= 600 ? 104 : 76, bottom = hint_y - help_h - 8;
+    rows = (bottom - top) / rh; if (rows < 1) rows = 1; if (rows > n) rows = n;
+    return n > rows ? (n - rows) * rh : 0;
+}
+static void settings_clamp_px(void) {                /* keep set_px in range so the next grab is sane */
+    float mx = settings_max_px();
+    if (g_ui.set_px < 0) g_ui.set_px = 0;
+    if (g_ui.set_px > mx) g_ui.set_px = mx;
+    if (mx <= 0) g_ui.set_px = 0;
+}
 static void settings_swipe(const SDL_TouchFingerEvent *e) {
     if (g_ui.sub || g_bd.open || g_ed.open) return;    /* only the settings main list */
     if (e->type == SDL_FINGERDOWN) {
@@ -1724,6 +1737,7 @@ static void settings_swipe(const SDL_TouchFingerEvent *e) {
     ss_vel_y = dy * 1000.f / dt;                       /* px per second, for the coast */
     ss_last_y = y; ss_last_t = e->timestamp;
     g_ui.set_px = ss_grab_px + (y - ss_y0);            /* list follows the finger 1:1, finger down = scroll down the list */
+    settings_clamp_px();
     g_ui.set_vel = 0;                                  /* dragged, not coasting */
     g_last_input = now_seconds();
 }
@@ -1814,12 +1828,13 @@ static int cue_level_hold(int b, Uint32 now) {
 
 /* Continuous controls, every frame. */
 static void settings_tick(float dt) {
-    if (!g_ui.set_drag && fabsf(g_ui.set_vel) > 0.5f) {
-        int rh = settings_row_px();
+    if (g_ui.set_drag) return;                        /* a live drag owns the position */
+    if (fabsf(g_ui.set_vel) > 0.5f) {
         g_ui.set_px += g_ui.set_vel * dt;
+        settings_clamp_px();                          /* don't overshoot past either end on the coast */
         g_ui.set_vel *= powf(0.12f, dt);           /* exponential friction: ~12%/s retain, a native-feel 1.5-2 s coast */
         if (fabsf(g_ui.set_vel) < (double)0.001f) g_ui.set_vel = 0;   /* stop below the feel threshold */
-        int n = settings_visible_count();
+        int n = settings_visible_count(), rh = settings_row_px();
         if (n > 0 && rh > 0) {
             g_ui.set_sel = (int)(g_ui.set_px / rh + 0.5f);
             if (g_ui.set_sel < 0) g_ui.set_sel = 0;
@@ -2976,7 +2991,7 @@ int main(int argc, char **argv) {
             case SDL_MOUSEMOTION:
                 if (g_touch && e.motion.windowID == SDL_GetWindowID(win) && (e.motion.state & SDL_BUTTON_LMASK))
                     player_drag(e.motion.x);
-                if (e.motion.windowID == SDL_GetWindowID(win) && g_ui.settings && !g_ui.sub)
+                if (e.motion.which != SDL_TOUCH_MOUSEID && e.motion.windowID == SDL_GetWindowID(win) && g_ui.settings && !g_ui.sub)
                     ui_settings_hover(e.motion.y);
                 break;
             case SDL_MOUSEWHEEL:

@@ -1216,8 +1216,8 @@ static void settings_press(int b) {
     case B_R1:
         g_ui.set_tab = (g_ui.set_tab + 1) % settings_tab_count();
         g_ui.set_sel = g_ui.set_scroll = 0; break;
-    case B_UP:    g_ui.set_sel = (g_ui.set_sel + settings_visible_count() - 1) % settings_visible_count(); break;
-    case B_DOWN:  g_ui.set_sel = (g_ui.set_sel + 1) % settings_visible_count(); break;
+    case B_UP:    g_ui.set_sel = (g_ui.set_sel + settings_visible_count() - 1) % settings_visible_count(); g_ui.set_hi = 1; break;
+    case B_DOWN:  g_ui.set_sel = (g_ui.set_sel + 1) % settings_visible_count(); g_ui.set_hi = 1; break;
     case B_LEFT:  settings_change(settings_row_at(g_ui.set_sel), -1); break;
     case B_RIGHT: case B_A: settings_change(settings_row_at(g_ui.set_sel), +1); break;
     case B_B: case B_R2: case B_START: settings_close(); break;
@@ -1672,8 +1672,8 @@ static void browse_swipe(const SDL_TouchFingerEvent *e) {
     int rh = ui_browse_row_px(); if (rh <= 0) return;
     bs_acc += dy;
     int bn = remote_library_client() ? link_remote_library_count() : g_lib.n;
-    while (bs_acc >= rh) { bs_acc -= rh; g_ui.sel++; }
-    while (bs_acc <= -rh) { bs_acc += rh; g_ui.sel--; }
+    while (bs_acc >= rh) { bs_acc -= rh; g_ui.sel--; }   /* finger down = scroll up (matches Settings) */
+    while (bs_acc <= -rh) { bs_acc += rh; g_ui.sel++; }
     if (g_ui.sel >= bn) g_ui.sel = bn > 0 ? bn - 1 : 0;
     if (g_ui.sel < 0) g_ui.sel = 0;
     g_last_input = now_seconds();
@@ -1725,7 +1725,7 @@ static void settings_swipe(const SDL_TouchFingerEvent *e) {
     }
     if (!ss_finger || ss_touch != e->touchId) return;
     if (e->type == SDL_FINGERUP) {
-        ss_finger = 0; g_ui.set_drag = 0;
+        ss_finger = 0; g_ui.set_drag = 0; g_ui.set_hi = 0;     /* a touch never shows the encoder highlight */
         if (ss_tot < SS_TAP_PX) settings_tap(ss_tx, ss_ty);   /* a tap: open / change the touched row */
         else if (ss_vel_y != 0) g_ui.set_vel = ss_vel_y;       /* a flick: momentum coast */
         return;
@@ -1734,9 +1734,10 @@ static void settings_swipe(const SDL_TouchFingerEvent *e) {
     float dy = y - ss_last_y;
     ss_tot += fabsf(dy);
     float dt = (e->timestamp - ss_last_t); if (dt < 1) dt = 1;
-    ss_vel_y = dy * 1000.f / dt;                       /* px per second, for the coast */
+    ss_vel_y = -dy * 1000.f / dt;                      /* px per second, for the coast (direction flipped) */
     ss_last_y = y; ss_last_t = e->timestamp;
-    g_ui.set_px = ss_grab_px + (y - ss_y0);            /* list follows the finger 1:1, finger down = scroll down the list */
+    g_ui.set_px = ss_grab_px + (ss_y0 - y);            /* list follows the finger 1:1, finger down = scroll up the list */
+    g_ui.set_hi = 0;                                   /* a touch never shows the encoder highlight */
     settings_clamp_px();
     g_ui.set_vel = 0;                                  /* dragged, not coasting */
     g_last_input = now_seconds();
@@ -1965,7 +1966,7 @@ static void continuous(float dt) {
                     if (g_ui.sub == 3) { if (b <= B_DOWN) settings_press(b); continue; }
                     if (b <= B_DOWN) {
                         if (g_ui.sub) g_ui.sub_sel = (g_ui.sub_sel + (b == B_UP ? nav - 1 : 1)) % nav;
-                        else g_ui.set_sel = (g_ui.set_sel + (b == B_UP ? nav - 1 : 1)) % nav;   /* note: display-row index, never NSETTINGS */
+                        else { g_ui.set_sel = (g_ui.set_sel + (b == B_UP ? nav - 1 : 1)) % nav; g_ui.set_hi = 1; }   /* note: display-row index, never NSETTINGS */
                     } else if (g_ui.sub) {
                         if (g_ui.sub == 2 && (g_ui.sub_sel == 5 || g_ui.sub_sel == 6 || g_ui.sub_sel == 9)) audio_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
                         else if (g_ui.sub == 4) gain_row_change(g_ui.sub_sel, b == B_LEFT ? -1 : 1);
@@ -3009,6 +3010,7 @@ int main(int argc, char **argv) {
                 } else if (g_ui.settings && !g_ui.sub && e.wheel.y) {
                     int n = settings_visible_count();
                     g_ui.set_sel = (g_ui.set_sel - (e.wheel.y > 0 ? 1 : -1) + n) % n;
+                    g_ui.set_hi = 1;   /* a deliberate scroll shows the selection */
                     g_last_input = now_seconds();
                 }
                 break;

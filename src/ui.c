@@ -3587,7 +3587,7 @@ static void draw_settings(void) {
         int i = settings_row_at(row);
         int y = top - off + r * row_h;
         if (y + row_h - 3 <= top || y >= bottom) continue;   /* clip to the list area */
-        int sel = row == g_ui.set_sel;
+        int sel = (row == g_ui.set_sel) && g_ui.set_hi;   /* highlight only when the encoder dial moved it */
         if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
         int fxrow = i >= SET_FX_AU && i <= SET_FX_BD;

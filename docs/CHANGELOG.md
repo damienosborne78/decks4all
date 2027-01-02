@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.6.49
+
+**Fix: recalled hot cues on a synced deck now snap instantly into sync.**
+
+When you recalled a hot cue on a deck with SYNC on, the jump landed on the
+track's own grid but not always exactly on the lead deck's beat, and SYNC then
+edged the decks back into line over a few beats — the slow drift you could
+watch on the grid.
+
+Root cause: `sync_update()` only *nudges* the phase back at a capped rate
+(`pll` ~1 ± a few percent) on every audio block. That's fine for sustained
+drift, but a hot-cue jump is an explicit seek — the deck should land exactly in
+time, not ease its way there.
+
+Fix: `sync_align_recall()` runs on every hot-cue recall of a synced, playing
+deck and shifts the jump target onto the lead deck's beat phase **now**, so the
+pulled deck starts dead-on the grid and the phase-lock has nothing left to
+correct. Whole-beat (bar) offsets are preserved — a recall one bar early that
+sits on the grid is untouched — only the sub-beat error is removed. The stalled
+deck → PLAY path already snapped instantly via `quant_start_frames()`; this
+closes the same gap for an already-playing deck that jumps to a cue.
+
+Applied to both hot-cue paths: `deck_hotcue` (gamepad pads) and `deck_hot`
+(MIDI / performance pad bank).
+
 ## 1.6.48
 
 **New: Autocue quantization (Playback > Autocue quantization).** An optional,

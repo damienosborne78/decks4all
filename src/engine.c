@@ -137,6 +137,30 @@ static double beat_floor(const Deck *d, double pos) {
     while (s < 0) s += bf;
     return s;
 }
+static Deck *sync_lead(const Deck *d);                /* defined below (sync block) */
+/* If this deck is synced to a playing lead, shift a jump target so that after
+ * the jump the deck lands exactly in the lead deck's beat phase.  On its own
+ * sync_update() only *nudges* the phase back at a capped rate (pll ~1 +/- a
+ * few percent), so a recalled cue that lands off the lead's grid visibly
+ * "pulls together" over several beats.  Aligning here turns that drift into an
+ * instant snap: the recalled deck starts dead-on the lead's beat, and the pll
+ * has nothing left to correct.  Whole-beat offsets are kept (a recall one bar
+ * early that sits on the grid is fine), only the sub-beat error is removed. */
+static double sync_align_recall(const Deck *d, double np) {
+    if (!d->sync || !d->playing || d->follow || !deck_has_grid(d)) return np;
+    Deck *lead = sync_lead(d);
+    if (lead == d || !lead->playing || !deck_has_grid(lead)) return np;
+    double lp = deck_beat_phase(lead);
+    double dp = (np / d->track->rate - d->track->first_beat) * d->track->bpm / 60.0;
+    double e = lp - dp;
+    e -= floor(e + 0.5);                              /* -0.5 .. 0.5 beats */
+    if (fabs(e) < 0.004) return np;                   /* already in sync */
+    np += e * beat_frames(d);
+    if (np < 0) np = 0;
+    double len = (double)total_frames(d->track);
+    if (np > len - 1) np = len - 1;
+    return np;
+}
 
 /* ---- state-variable filter (zero-delay feedback, Simper) ---------------- */
 
@@ -1676,6 +1700,10 @@ void deck_hotcue(Deck *d, int i) {
             if (off > bf / 2) off -= bf;               /* nearest beat: land just before or after the cue */
             np += off;
         }
+        /* If the deck is synced, snap the recalled cue onto the lead deck's
+         * beat phase NOW.  Otherwise sync_update only nudges the phase back
+         * at a capped rate and the deck visibly drifts into line. */
+        np = sync_align_recall(d, np);
     }
     double len = (double)total_frames(d->track);
     if (np < 0) np = 0; if (np > len - 1) np = len - 1;
@@ -1868,12 +1896,14 @@ void deck_hot(Deck *d,int slot) {
     d->last_hot=slot;
     if (exists) {
         if (d->slip) slip_start(d,ACT_HOT1+slot%4);
-        if (g_set.cue_quant && d->playing && deck_has_grid(d)) {
-            /* Autocue quantization: pull the recalled cue onto the nearest
-             * grid line so the jump lands in time. */
-            double q = autocue_snap(d, c->hot[slot] * d->track->rate);
-            cue_call(d, q / d->track->rate, c->end[slot]);
-        } else cue_call(d,c->hot[slot],c->end[slot]);
+        double q = 0; int qv = 0;
+        if (d->playing && deck_has_grid(d)) {
+            double t = c->hot[slot] * d->track->rate;
+            if (g_set.cue_quant) t = autocue_snap(d, t);
+            t = sync_align_recall(d, t);              /* synced: snap onto the lead's phase now */
+            q = t / d->track->rate; qv = 1;
+        }
+        if (qv) cue_call(d, q, c->end[slot]); else cue_call(d,c->hot[slot],c->end[slot]);
         d->playing=1; d->play_wait=0;
     } else {
         c->hot[slot]=(d->loop_on?d->loop_start:(g_set.cue_quant?autocue_snap(d,d->pos):snap_beat(d,d->pos)))/d->track->rate;

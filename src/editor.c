@@ -281,21 +281,25 @@ void editor_set_downbeat(void) {
 }
 
 /* SHIFT+NEURAL shortcut: set the grid downbeat (beat 1, a bar line) at a
- * deck's current playhead, outside the editor.  Mirrors editor_set_downbeat
- * but for any loaded track, and persists it immediately (deck actions keep no
- * dirty/undo state). */
+ * deck's current playhead, outside the editor.  Differs from
+ * editor_set_downbeat (which snaps to the nearest EXISTING grid line, so a
+ * mis-anchored grid never moves): here a bar line lands EXACTLY on the
+ * playhead, re-anchoring the whole grid for the track.  Persists immediately
+ * (deck actions keep no dirty/undo state). */
 void grid_set_downbeat(Deck *d) {
     if (!d || !d->track || atomic_load(&d->track->analysed) != 1 || d->track->bpm <= 0) {
         ui_toast("No grid yet - analyse the track first"); return;
     }
     Track *t = d->track;
-    double per = 60.0 / t->bpm, fb = t->first_beat, p = d->pos / t->rate;
-    double b = fb + round((p - fb) / per) * per;
-    b = norm_fb(b, t->bpm);
-    editor_set_grid(t, t->bpm, b, 0);              /* beat 1 = a bar line */
+    double per = 60.0 / t->bpm, p = d->pos / t->rate;
+    /* Put a bar line (beat 1 of bar 1) exactly under the playhead: fold the
+     * playhead into the first bar and reset bar_phase so that position is a
+     * downbeat regardless of the old (possibly mis-anchored) grid. */
+    double b = norm_fb(p, t->bpm);
+    editor_set_grid(t, t->bpm, b, 0);
     library_set_grid(t->path, t->bpm, 1);
     grid_override_save(track_cache_dir(), t->path, t->bpm, b);
-    ui_toast("DOWNBEAT SET \xC2\xB7 beat 1 at %.2fs (grid saved)", p);
+    ui_toast("DOWNBEAT SET \xC2\xB7 beat 1 at %.2fs (grid moved)", p);
 }
 
 /* ---- finding the beat -------------------------------------------------------

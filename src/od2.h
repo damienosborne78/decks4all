@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.49"
+#define OD2_VERSION "1.6.50"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -558,6 +558,8 @@ void    deck_hotcue(Deck *d, int i);                /* empty: set it here; set: 
 void    deck_hotcue_clear(Deck *d, int i);
 int     hotcue_load(const char *dir, const char *path, double *cues);   /* NHOTCUES seconds, < 0 empty */
 void    hotcue_save(const char *dir, const char *path, const double *cues);
+int     serato_embed_cues(const char *path, const double *cue_sec, int ncue);  /* 0 ok, <0: not supported/failed (sidecar stays primary) */
+int     serato_import_cues(const char *path, double *cue_sec, int ncue);       /* count>0, 0/neg: none */
 float   eq_band_gain(float knob);                   /* 0..1 knob -> linear gain */
 float   autogain_db(const Track *t);                /* auto-gain for this track, dB (0 when off / unknown) */
 void    deck_trim(Deck *d, float db);               /* GAIN knob, clamped to +-12 dB */

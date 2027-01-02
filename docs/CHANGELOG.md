@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.6.50
+
+**New: hot cues are now embedded in the music file itself (Serato Markers2).**
+
+Your hot cue points now travel with the file, not just in decks4all's sidecar
+cache. When a deck unloads a track that has hot cues set (and the file is no
+longer in use), the cues are written into the FLAC as a standard, documented
+`SERATO_MARKERS_V2` tag — the same interoperable format Serato DJ Pro uses. So
+you can take a file you've cued in decks4all to Serato (or Mixxx, or a cue
+migration tool) and the cue points are already there.
+
+How it works:
+- **On unload**: a FLAC that was cued on a deck gets its hot cues embedded into
+  the file as you load the next track, using a temp-file + atomic-rename so the
+  original is never half-written and a failed embed changes nothing.
+- **On load**: if a file has no sidecar cues but *does* have cues embedded in
+  it, they're imported and adopted into the sidecar.
+- The sidecar stays the primary source; the in-file embed is a portability
+  mirror. Files with no hot cues are never touched.
+
+Only FLAC is embedded for now (audio frames are copied byte-for-byte, so the
+music is never altered — verified by hash + a clean decode). MP3 and AIFF leave
+the sidecar in charge. Any embed failure is silent: no behaviour loss.
+
 ## 1.6.49
 
 **Fix: recalled hot cues on a synced deck now snap instantly into sync.**

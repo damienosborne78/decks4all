@@ -1594,9 +1594,28 @@ void deck_load(Deck *d, Track *t) {
     if (t && g_eng.ag_trim_mode == TRIM_PER_TRACK) gain_override_load(track_cache_dir(), t->path, &g);
     double hc[NHOTCUES];                               /* and its hot cues */
     for (int i = 0; i < NHOTCUES; i++) hc[i] = -1;
-    if (t) hotcue_load(track_cache_dir(), t->path, hc);
+    if (t) {
+        int had = hotcue_load(track_cache_dir(), t->path, hc);
+        /* sidecar empty: fall back to cues embedded in the file itself (Serato
+         * Markers2), then adopt them into the sidecar so it stays the primary. */
+        if (had <= 0 && serato_import_cues(t->path, hc, NHOTCUES) > 0)
+            hotcue_save(track_cache_dir(), t->path, hc);
+    }
     engine_lock();
     Track *old = d->track;
+    /* Snapshot the OLD track's cues + path + refcount for the in-file embed that
+     * happens after release. d->hotcue still holds the OLD track's cues here (it is
+     * overwritten below). We only embed if this unload drops the last ref (file is
+     * idle => safe to patch) and the deck actually had cues (don't touch clean files). */
+    int old_idle = 0, old_any = 0;
+    char old_path[1024] = {0};
+    double old_hc[NHOTCUES];
+    if (old) {
+        old_idle = atomic_load(&old->refs) == 1;
+        memcpy(old_hc, d->hotcue, sizeof old_hc);
+        for (int i = 0; i < NHOTCUES; i++) old_any |= old_hc[i] >= 0;
+        if (old_any) snprintf(old_path, sizeof old_path, "%s", old->path);
+    }
     d->track = t;
     d->cues=bank; d->last_hot=-1; d->key_shift=d->reverse=d->slipping=d->manual_in=0; d->loop_start = d->loop_end = 0;
     g_stemmix[d->id].t = NULL; g_stemmix[d->id].epoch |= 0xFFFFFF; /* stems mix cache: next sync wraps and clears (a new track may reuse the old one's address) */
@@ -1610,6 +1629,12 @@ void deck_load(Deck *d, Track *t) {
     }
     engine_unlock();
     track_release(old);
+    /* In-file embed (optional portability mirror; sidecar stays primary). Safe only
+     * after release confirms the old track is no longer read by any deck. A failed
+     * embed (unsupported format, low space) is silently ignored -- no behaviour loss. */
+    if (old_idle && old_any && old_path[0]) {
+        serato_embed_cues(old_path, old_hc, NHOTCUES);
+    }
 }
 
 void deck_play(Deck *d) {

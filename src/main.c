@@ -992,10 +992,10 @@ void browser_press(int b) {
             browse_to(up, from);
         } else if (library_view() == VIEW_FOLDER && g_lib_filter[0]) reopen_keep(NULL);
         break;
-    case B_UP:    g_ui.sel--; break;
-    case B_DOWN:  g_ui.sel++; break;
-    case B_L1:    g_ui.sel -= ui_browser_rows(); break;
-    case B_R1:    g_ui.sel += ui_browser_rows(); break;
+    case B_UP:    g_ui.sel--; g_ui.br_hi = 1; break;
+    case B_DOWN:  g_ui.sel++; g_ui.br_hi = 1; break;
+    case B_L1:    g_ui.sel -= ui_browser_rows(); g_ui.br_hi = 1; break;
+    case B_R1:    g_ui.sel += ui_browser_rows(); g_ui.br_hi = 1; break;
     case B_Y:     load_to(0); break;
     case B_B:     load_to(1); break;
     case B_X:     deck_play(&g_eng.deck[0]); break;
@@ -1012,7 +1012,7 @@ void browser_press(int b) {
 /* held D-pad: rows repeat; in a dialog or MOVE the press repeats */
 static void browser_repeat(int b) {
     if (!remote_library_client() && (g_bd.open || g_bd.move >= 0)) { browser_press(b); return; }
-    g_ui.sel += b == B_UP ? -1 : 1;
+    g_ui.sel += b == B_UP ? -1 : 1; g_ui.br_hi = 1;
 }
 
 /* ---- mouse / touch in the browser ---- */
@@ -1631,51 +1631,47 @@ static void overview_seek(int k, double len, int x) {
     if (remote) link_remote_seek(side, pos);
     else { g_pending_cue[k] = 0; deck_seek_seconds(d, pos); }
 }
-/* Browse page: vertical finger swipe scrolls the track list, one row per
- * thumb-step (the touch rows are 64 px tall). A plain tap still selects/loads
- * through the synthetic mouse -- motion here is what makes it a swipe. */
+/* Browse page: the same industry-standard single-finger gesture Settings uses
+ * -- press and hold on the list, then drag; the list follows the finger
+ * pixel-for-pixel (1:1, content anchored to the finger), and a flick coasts on
+ * with momentum after the finger lifts.  A touch that never moved is a tap. */
+#define BS_TAP_PX 20
 static int bs_finger;
 static SDL_TouchID bs_touch;
-static float bs_last_y, bs_acc;
-/* A touch in the browser is deferred: touching down never selects a row. The
- * row action fires only on a clean tap -- finger up having moved less than
- * TAP_PX, ~2/3 of a row -- so a vertical swipe can scroll freely without the
- * synthetic tap-click grabbing the track you were scrolling past. */
-#define BS_TAP_PX 20
-static int bs_pen;                /* a deferred row-tap is awaiting finger-up */
-static int bs_px, bs_py;          /* its down position, in screen pixels */
-static float bs_tot;              /* total travel since down, px */
-static int bs_selfire;            /* row hit at down: delay until finger-up */
+static float bs_last_y, bs_vel_y;        /* finger y (screen px) + sampled velocity */
+static float bs_grab_px;                 /* br_px captured at finger-down */
+static float bs_y0;                      /* finger y at finger-down, screen px */
+static float bs_tot;                     /* total travel, px */
+static Uint32 bs_last_t;
+static int bs_tx, bs_ty;                 /* finger-down position, px (for a tap) */
+static void browse_clamp_px(void);
 static void browse_swipe(const SDL_TouchFingerEvent *e) {
     if (e->type == SDL_FINGERDOWN) {
-        bs_finger = 1; bs_touch = e->touchId; bs_last_y = e->y; bs_acc = 0;
-        int ar; int row = ui_browser_hit((int)(e->x * SCREEN_W), (int)(e->y * SCREEN_H), &ar) == HIT_ROW;
-        bs_pen = 1; bs_selfire = row;
-        bs_px = (int)(e->x * SCREEN_W); bs_py = (int)(e->y * SCREEN_H); bs_tot = 0;
+        bs_finger = 1; bs_touch = e->touchId;
+        bs_y0 = e->y * SCREEN_H; bs_last_y = bs_y0;
+        bs_grab_px = g_ui.br_px; bs_tot = 0; bs_vel_y = 0; bs_last_t = e->timestamp;
+        bs_tx = (int)(e->x * SCREEN_W); bs_ty = (int)(e->y * SCREEN_H);
+        g_ui.br_drag = 1;
         return;
     }
     if (!bs_finger || bs_touch != e->touchId) return;
     if (e->type == SDL_FINGERUP) {
-        bs_finger = 0;
-        /* only a row's tap is deferred here -- other hits (close, tabs, side,
-         * dialogs) still act on MOUSEBUTTONDOWN above, so don't double-fire */
-        if (bs_pen && bs_selfire && bs_tot < BS_TAP_PX && g_ui.browser && !g_ui.settings && !g_ed.open)
-            browser_click(bs_px, bs_py, 1, 1);          /* a real tap selects/loads */
-        bs_pen = 0;
+        bs_finger = 0; g_ui.br_drag = 0; g_ui.br_hi = 0;       /* a touch never shows the highlight */
+        if (bs_tot < BS_TAP_PX) {                                /* a clean tap selects/loads */
+            int ar; if (ui_browser_hit(bs_tx, bs_ty, &ar) == HIT_ROW) browser_click(bs_tx, bs_ty, 1, 1);
+        } else if (bs_vel_y != 0) g_ui.br_vel = bs_vel_y;        /* a flick: momentum coast */
         return;
     }
     if (g_ui.settings || g_ed.open || g_bd.open || g_bd.move >= 0) return;
-    float dy = (e->y - bs_last_y) * SCREEN_H;
+    float y = e->y * SCREEN_H, dy = y - bs_last_y;
     bs_tot += fabsf(dy);
-    if (bs_tot >= BS_TAP_PX) bs_pen = 0;                /* this touch became a swipe: no tap */
-    bs_last_y = e->y;
-    int rh = ui_browse_row_px(); if (rh <= 0) return;
-    bs_acc += dy;
-    int bn = remote_library_client() ? link_remote_library_count() : g_lib.n;
-    while (bs_acc >= rh) { bs_acc -= rh; g_ui.sel--; }   /* finger down = scroll up (matches Settings) */
-    while (bs_acc <= -rh) { bs_acc += rh; g_ui.sel++; }
-    if (g_ui.sel >= bn) g_ui.sel = bn > 0 ? bn - 1 : 0;
-    if (g_ui.sel < 0) g_ui.sel = 0;
+    float dt = (e->timestamp - bs_last_t); if (dt < 1) dt = 1;
+    bs_vel_y = -dy * 1000.f / dt;                       /* px/sec for the coast (direction like Settings) */
+    bs_last_y = y; bs_last_t = e->timestamp;
+    g_ui.br_px = bs_grab_px + (bs_y0 - y);              /* list follows the finger 1:1, finger down = scroll up */
+    g_ui.br_hi = 0;
+    browse_clamp_px();
+    g_ui.br_vel = 0;                                    /* dragged, not coasting */
     g_last_input = now_seconds();
 }
 
@@ -1695,6 +1691,24 @@ static Uint32 ss_last_t;
 static int ss_tx, ss_ty;                 /* finger-down position, px (for a tap) */
 static int settings_row_px(void) {                   /* ui.c draw_settings row h */
     return SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40;
+}
+static void browse_clamp_px(void) {                  /* keep br_px in range so the next grab is sane */
+    int rh = ui_browse_row_px(); if (rh <= 0) { g_ui.br_px = 0; return; }
+    int n = remote_library_client() ? link_remote_library_count() : g_lib.n;
+    int top = !g_touch && SCREEN_W >= 900 ? 108 : 80;   /* draw_browser geometry */
+    int bot = SCREEN_H - 44, rows = (bot - top) / rh; if (rows < 1) rows = 1; if (rows > n) rows = n;
+    float mx = n > rows ? (n - rows) * rh : 0;
+    if (g_ui.br_px < 0) g_ui.br_px = 0; if (g_ui.br_px > mx) g_ui.br_px = mx;
+}
+static void browse_tick(float dt) {
+    if (g_ui.br_drag) return;
+    if (fabsf(g_ui.br_vel) > 0.5f) {
+        g_ui.br_px += g_ui.br_vel * dt;
+        browse_clamp_px();
+        g_ui.br_vel *= powf(0.12f, dt);
+        if (fabsf(g_ui.br_vel) < 0.001f) g_ui.br_vel = 0;
+        int rh = ui_browse_row_px(); if (rh > 0) g_ui.sel = (int)(g_ui.br_px / rh + 0.5f);
+    }
 }
 static void settings_tap(int x, int y) {             /* a clean tap on the settings list */
     int i = ui_settings_row_at(y);
@@ -1980,6 +1994,7 @@ static void continuous(float dt) {
             if (g_held[b] && !g_held[B_SELECT] && now - g_down_at[b] > 300 && now - g_repeat_at[b] > 55) {
                 g_repeat_at[b] = now; browser_repeat(b);
             }
+        if (g_ui.br_drag || g_ui.br_vel != 0) browse_tick(dt);   /* momentum coast on the browse list */
         if (g_ui.sel < 0) g_ui.sel = 0;
         int bn = (remote_library_client()) ? link_remote_library_count() : g_lib.n;
         if (g_ui.sel >= bn) g_ui.sel = bn ? bn - 1 : 0;
@@ -3005,6 +3020,7 @@ int main(int argc, char **argv) {
                         int bn = remote_library_client() ? link_remote_library_count() : g_lib.n;
                         if (g_ui.sel >= bn) g_ui.sel = bn - 1;
                         if (g_ui.sel < 0) g_ui.sel = 0;
+                        g_ui.br_hi = 1;
                     }
                     g_last_input = now_seconds();
                 } else if (g_ui.settings && !g_ui.sub && e.wheel.y) {

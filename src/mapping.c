@@ -833,7 +833,7 @@ static void action_value(int a, int v) {
         } else if (!g_ui.browser && d) {          /* main decks page: turn the ring either way -> enter browse */
             browser_enter();
         } else {
-            if (d) { g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; }
+            if (d) { g_ui.sel += d > 0 ? 1 : -1; if (g_ui.sel < 0) g_ui.sel = 0; g_ui.br_hi = 1; }
         }
         break;
     }

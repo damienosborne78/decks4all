@@ -2815,18 +2815,25 @@ static void draw_browser(void) {
     } else { top = 80; rh = big == 2 ? 64 : big == 1 ? 58 : 50; }
     int rows = (bot - top) / rh; if (rows < 1) rows = 1;
     g_brows[screen_index] = rows;
-    if (g_ui.sel < 0) g_ui.sel = 0;
-    if (g_ui.sel >= n) g_ui.sel = n - 1;
-    if (g_ui.sel < g_ui.scroll) g_ui.scroll = g_ui.sel;
-    if (g_ui.sel >= g_ui.scroll + rows) g_ui.scroll = g_ui.sel - rows + 1;
-    if (g_ui.scroll > n - rows) g_ui.scroll = n - rows > 0 ? n - rows : 0;
+    if (n < rows) rows = n;
+    /* continuous scroll, exactly like Settings: br_px holds a sub-row pixel
+     * offset that a finger drag (and the momentum coast) drive 1:1, so the
+     * list follows the finger instead of jumping row to row. */
+    float maxpx = (n > rows) ? (n - rows) * rh : 0;
+    float brpx = g_ui.br_px; if (brpx < 0) brpx = 0; if (brpx > maxpx) brpx = maxpx;
+    int scol = (int)(brpx / rh), off = (int)brpx - scol * rh;
+    g_ui.scroll = scol;
+    if (g_ui.sel < scol) g_ui.sel = scol;
+    if (g_ui.sel >= scol + rows) g_ui.sel = scol + (rows > 0 ? rows - 1 : 0);
     float s = rh / 50.f;
     int f1 = big ? 24 : 20, f2 = big == 2 ? 17 : 15, fb = big == 2 ? 30 : 24;
-    for (int r = 0; r < rows; r++) {
-        int i = g_ui.scroll + r;
-        if (i >= n) break;
+    for (int r = -1; r < rows; r++) {                 /* -1 pulls the row above into view during a scroll */
+        int i = scol + r;
+        if (i < 0 || i >= n) continue;
         BRow e; brow_get(remote, i, &e);
-        int y = top + r * rh, sel = i == g_ui.sel;
+        int y = top - off + r * rh;
+        if (y + rh - 3 < top || y >= bot) continue;   /* clip to the list area */
+        int sel = (i == g_ui.sel) && g_ui.br_hi;      /* highlight only when the encoder dial moved it */
         if (sel) { selbar(x0, y, W - x0 - 8, rh - 2); col(TEXT); fill(x0, y, 4, rh - 2); }
         else { col(PANEL); fill(x0, y + rh - 2, W - x0 - 8, 1); }
         if (e.kind == LIB_TRACK && e.damaged) {                  /* damaged or gone: a red row */

@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.30"
+#define OD2_VERSION "1.6.31"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -894,6 +894,10 @@ typedef struct {
     float set_vel;                /* scroll velocity in rows/sec; momentum coast rides on this after the finger lifts */
     int   set_drag;               /* 1 while a finger is dragging the settings list (suppresses row taps) */
     int   set_hi;                 /* 1 = show the selected-row highlight (only the encoder dial sets it) */
+    float br_px;                  /* browse list: continuous 1:1 scroll offset (px), like set_px in Settings */
+    float br_vel;                 /* browse momentum coast velocity (px/sec) */
+    int   br_drag;                /* 1 while a finger drags the browse list */
+    int   br_hi;                  /* 1 = show the browse selected-row highlight (only the encoder sets it) */
     int   set_tab;                /* browser-style settings category tab */
     int   mixer_open, hot_open, bank, mix_sel;
     int   mixmode;                /* double deck: mixer mode (shoulders pick, sticks set) */

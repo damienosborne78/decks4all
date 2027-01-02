@@ -725,9 +725,10 @@ static void action_down(int a) {
     case ACT_ZOOM_IN: zoom_step(-1); break;
     case ACT_ZOOM_OUT: zoom_step(+1); break;
     case ACT_QUANTIZE: g_eng.quantize = !g_eng.quantize; g_set.quantize = g_eng.quantize; ui_toast("QUANTIZE %s", g_eng.quantize ? "ON" : "OFF"); break;
-    case ACT_BROWSER: browser_enter(); break;   /* open, or activate the selected row */
-    case ACT_BROWSE_ANALYSE:      /* browse encoder CLICK: menul = pick its row; SHIFT+click = re-analyse selected track */
-        if (g_bd.open) browser_press(B_A);                 /* a menu is up: the click selects that row */
+    case ACT_BROWSER: if (g_ui.settings) browse_or_settings_key(B_A); else browser_enter(); break;   /* activate the Settings row, else open/select in browse */
+    case ACT_BROWSE_ANALYSE:      /* browse encoder CLICK: pick the row; SHIFT+click = re-analyse selected track */
+        if (g_ui.settings) browse_or_settings_key(B_A);  /* the Settings panel is up: click activates its row */
+        else if (g_bd.open) browser_press(B_A);           /* a menu is up: the click selects that row */
         else if (g_midi_shift && g_ui.browser && !g_ui.settings && !g_ed.open) open_reanalyse();
         break;
     case ACT_MASTER_UP: case ACT_MASTER_DOWN: case ACT_MASTER_RESET:
@@ -827,6 +828,8 @@ static void action_value(int a, int v) {
         int d = v - 64;
         if (g_bd.open) {                          /* a menu / dialog is up: the ring drives ITS selection */
             if (d > 0) browser_press(B_DOWN); else if (d < 0) browser_press(B_UP);
+        } else if (g_ui.settings) {               /* the Settings menu is up: the ring scrolls ITS list */
+            if (d > 0) browse_or_settings_key(B_DOWN); else if (d < 0) browse_or_settings_key(B_UP);
         } else if (!g_ui.browser && d) {          /* main decks page: turn the ring either way -> enter browse */
             browser_enter();
         } else {
@@ -842,6 +845,8 @@ static void action_value(int a, int v) {
             int d = v - 64;
             if (g_bd.open) {                          /* a dialog is up: treat as closing it */
                 if (d) browser_press(B_B);
+            } else if (g_ui.settings) {               /* in Settings: SHIFT+turn left/right -> back to decks */
+                if (d) browse_or_settings_key(B_B);
             } else if (g_ui.browser) {                /* in browse: SHIFT+turn left/right -> back to decks */
                 if (d) g_ui.browser = 0;
             } else if (d) {

@@ -1224,6 +1224,16 @@ static void settings_press(int b) {
     }
 }
 
+/* Route a browse/encoder key into the settings panel when it is up, otherwise
+ * into the browse list.  The Mixtour's browse encoder and its click drive the
+ * Settings menu the same way the pad keys do (mapping.c ACT_BROWSE_SCROLL /
+ * ACT_BROWSE_ANALYSE / ACT_BROWSER), so a controller can configure it without
+ * ever touching the screen. */
+void browse_or_settings_key(int b) {
+    if (g_ui.settings) { settings_press(b); return; }
+    browser_press(b);
+}
+
 /* ---- grid editor input ---------------------------------------------------- */
 static const float ED_ZOOMS[] = { 1, 2, 4, 8, 16 };
 static void editor_bpm_step(double d) {
@@ -1669,8 +1679,44 @@ static void browse_swipe(const SDL_TouchFingerEvent *e) {
     g_last_input = now_seconds();
 }
 
+/* Settings screen: a vertical finger swipe scrolls the visible list, one row
+ * per thumb-step, natural direction -- sliding down moves the selection down
+ * (towards later rows), matching the browse list and losing the "upside down"
+ * feel the plain wheel had.  The tap is still a normal row click. */
+#define SS_TAP_PX 20
+static int ss_finger;
+static SDL_TouchID ss_touch;
+static float ss_last_y, ss_acc;
+static int ss_pen, ss_py;
+static float ss_tot;
+static int settings_row_px(void) {                       /* ui.c draw_settings row h */
+    return SCREEN_H >= 700 ? 52 : SCREEN_H >= 500 ? 46 : 40;
+}
+static void settings_swipe(const SDL_TouchFingerEvent *e) {
+    if (e->type == SDL_FINGERDOWN) {
+        ss_finger = 1; ss_touch = e->touchId; ss_last_y = e->y; ss_acc = 0;
+        ss_pen = 1; ss_py = (int)(e->y * SCREEN_H); ss_tot = 0;
+        return;
+    }
+    if (!ss_finger || ss_touch != e->touchId) return;
+    if (e->type == SDL_FINGERUP) { ss_finger = 0; ss_pen = 0; return; }
+    if (g_ui.sub || g_bd.open || g_ed.open) return;      /* only the settings main list */
+    float dy = (e->y - ss_last_y) * SCREEN_H;
+    ss_tot += fabsf(dy);
+    if (ss_tot >= SS_TAP_PX) ss_pen = 0;                 /* became a swipe: not a tap */
+    ss_last_y = e->y;
+    int rh = settings_row_px(); if (rh <= 0) return;
+    ss_acc += dy;
+    int n = settings_visible_count(); if (n <= 0) return;
+    while (ss_acc >= rh) { ss_acc -= rh; g_ui.set_sel = (g_ui.set_sel + 1) % n; }
+    while (ss_acc <= -rh) { ss_acc += rh; g_ui.set_sel = (g_ui.set_sel + n - 1) % n; }
+    g_last_input = now_seconds();
+}
+
 static void wave_touch(const SDL_TouchFingerEvent *e) {
     if (e->type == SDL_FINGERDOWN) {
+        /* settings: natural swipe scrolls the visible list */
+        if (g_ui.settings && !g_ed.open) { settings_swipe(e); return; }
         /* browse: a swipe scrolls the list */
         if (g_ui.browser && !g_ui.settings && !g_ed.open) { browse_swipe(e); return; }
         /* main screen: the whole-track overview strip seeks on tap/drag */
@@ -1690,6 +1736,9 @@ static void wave_touch(const SDL_TouchFingerEvent *e) {
             .remote=remote, .side=side, .position=deck_seconds(d),
             .finger=e->fingerId, .serial=d->track->serial, .x=e->x, .at=e->timestamp, .span=span};
         return;
+    }
+    if (g_ui.settings && !g_ed.open && ss_finger && ss_touch == e->touchId) {
+        settings_swipe(e); return;
     }
     if (g_ui.browser && !g_ui.settings && !g_ed.open && bs_finger && bs_touch == e->touchId) {
         browse_swipe(e); return;

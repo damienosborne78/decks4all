@@ -280,6 +280,24 @@ void editor_set_downbeat(void) {
     apply_grid(g_ed.t->bpm, b, 0, 1);
 }
 
+/* SHIFT+NEURAL shortcut: set the grid downbeat (beat 1, a bar line) at a
+ * deck's current playhead, outside the editor.  Mirrors editor_set_downbeat
+ * but for any loaded track, and persists it immediately (deck actions keep no
+ * dirty/undo state). */
+void grid_set_downbeat(Deck *d) {
+    if (!d || !d->track || atomic_load(&d->track->analysed) != 1 || d->track->bpm <= 0) {
+        ui_toast("No grid yet - analyse the track first"); return;
+    }
+    Track *t = d->track;
+    double per = 60.0 / t->bpm, fb = t->first_beat, p = d->pos / t->rate;
+    double b = fb + round((p - fb) / per) * per;
+    b = norm_fb(b, t->bpm);
+    editor_set_grid(t, t->bpm, b, 0);              /* beat 1 = a bar line */
+    library_set_grid(t->path, t->bpm, 1);
+    grid_override_save(track_cache_dir(), t->path, t->bpm, b);
+    ui_toast("DOWNBEAT SET \xC2\xB7 beat 1 at %.2fs (grid saved)", p);
+}
+
 /* ---- finding the beat -------------------------------------------------------
  * Same rule as the analysis (analysis.c), so a snapped grid and an automatic
  * grid agree: full-band energy in 1 ms windows on the track's own ms grid,

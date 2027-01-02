@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.39"
+#define OD2_VERSION "1.6.40"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -775,6 +775,7 @@ void   editor_toggle_play(void);
 void   editor_shift_ms(double ms);
 void   editor_bpm_set(double bpm);
 void   editor_set_downbeat(void);
+void   grid_set_downbeat(Deck *d);               /* SHIFT+NEURAL: downbeat at this deck's playhead */
 void   editor_snap_to_hit(void);
 void   editor_beat_here(void);
 void   editor_round_bpm(void);
@@ -856,6 +857,12 @@ enum {
     ACT_FX_DRY,               /* shared dry/wet knob (both decks) */
     ACT_FX_PARAM_DN,          /* shared FX param ◀ : cycle engaged slot's type */
     ACT_FX_PARAM_UP,          /* shared FX param ▶ : cycle engaged slot's type */
+    /* grid editing shortcut (Reloop Mixtour Pro): SHIFT+LOOP opens the grid
+     * editor for the deck's loaded track; SHIFT+NEURAL (the STEMS EQ button)
+     * sets the grid downbeat at the deck's playhead.  Both baked into distinct
+     * notes: SHIFT+LOOP = 0x40 on the deck channel (0=A, 1=B), SHIFT+NEURAL =
+     * 0x25 on the deck's pad channel (4=A, 5=B). */
+    ACT_A_GRID_EDIT, ACT_B_GRID_EDIT, ACT_A_GRID_DOWN, ACT_B_GRID_DOWN,
     NACT
 };
 typedef struct { uint8_t type, ch, num; } MidiBind;      /* type 0 none, 1 note, 2 CC */

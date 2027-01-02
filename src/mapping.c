@@ -317,6 +317,10 @@ static const struct { const char *key, *name; int deck, cont; } ACT[NACT] = {
     [ACT_FX_PARAM_UP] = { "FX_PARAM_UP", "FX param ▶", -1, 0 },
     [ACT_A_FX_DRY] = { "A_FX_DRY", "Deck A  FX dry / wet", 0, 1 },
     [ACT_B_FX_DRY] = { "B_FX_DRY", "Deck B  FX dry / wet", 1, 1 },
+    [ACT_A_GRID_EDIT] = { "A_GRID_EDIT", "Deck A  GRID EDIT (SHIFT+LOOP): open grid editor", 0, 0 },
+    [ACT_B_GRID_EDIT] = { "B_GRID_EDIT", "Deck B  GRID EDIT (SHIFT+LOOP): open grid editor", 1, 0 },
+    [ACT_A_GRID_DOWN] = { "A_GRID_DOWN", "Deck A  set grid downbeat at playhead (SHIFT+NEURAL)", 0, 0 },
+    [ACT_B_GRID_DOWN] = { "B_GRID_DOWN", "Deck B  set grid downbeat at playhead (SHIFT+NEURAL)", 1, 0 },
     [ACT_A_LOAD] = { "A_LOAD", "Load selected track - Deck A", 0, 0 },
     [ACT_B_LOAD] = { "B_LOAD", "Load selected track - Deck B", 1, 0 },
     [ACT_MIDI_SHIFT] = { "MIDI_SHIFT", "Mixtour SHIFT latch (SHIFT+pad deletes cue)", -1, 0 },
@@ -486,6 +490,12 @@ static void mixtour_midi_defaults(void) {
     g_midi_map[ACT_FX_DRY] = (MidiBind){2,15,2};
     g_midi_map[ACT_FX_PARAM_DN] = (MidiBind){1,15,3};
     g_midi_map[ACT_FX_PARAM_UP] = (MidiBind){1,15,4};
+    /* Grid editing (official Mixtour Pro map): SHIFT+LOOP = note 0x40 on the
+     * deck channel -> open the grid editor; SHIFT+NEURAL (STEMS EQ button) =
+     * note 0x25 on the deck's pad channel -> set the grid downbeat at the
+     * playhead.  Both are baked SHIFT notes, exactly like SHIFT+SYNC=0x29. */
+    g_midi_map[ACT_A_GRID_EDIT] = (MidiBind){1,0,0x40}; g_midi_map[ACT_B_GRID_EDIT] = (MidiBind){1,1,0x40};
+    g_midi_map[ACT_A_GRID_DOWN] = (MidiBind){1,4,0x25}; g_midi_map[ACT_B_GRID_DOWN] = (MidiBind){1,5,0x25};
     g_midi_map[ACT_HOT1] = (MidiBind){1,4,20};  g_midi_map[ACT_HOT2] = (MidiBind){1,4,21};
     g_midi_map[ACT_HOT3] = (MidiBind){1,4,22};  g_midi_map[ACT_HOT4] = (MidiBind){1,4,23};
     g_midi_map[ACT_HOT5] = (MidiBind){1,4,24};  g_midi_map[ACT_HOT6] = (MidiBind){1,4,25};
@@ -718,6 +728,10 @@ static void action_down(int a) {
     }
     case ACT_A_LOAD: browser_load_deck(0); break;
     case ACT_B_LOAD: browser_load_deck(1); break;
+    case ACT_A_GRID_EDIT: if (A->track) editor_open(A->track->path, g_lib.cache); break;
+    case ACT_B_GRID_EDIT: if (B->track) editor_open(B->track->path, g_lib.cache); break;
+    case ACT_A_GRID_DOWN: grid_set_downbeat(A); break;
+    case ACT_B_GRID_DOWN: grid_set_downbeat(B); break;
     case ACT_A_STEM_VOC: case ACT_A_STEM_DRM: case ACT_A_STEM_BAS: case ACT_A_STEM_INS: stem_toggle(0, a - ACT_A_STEM_VOC); break;
     case ACT_B_STEM_VOC: case ACT_B_STEM_DRM: case ACT_B_STEM_BAS: case ACT_B_STEM_INS: stem_toggle(1, a - ACT_B_STEM_VOC); break;
     case ACT_A_STEMS_ALL: stems_all(0); break;

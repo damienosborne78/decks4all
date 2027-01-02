@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.35"
+#define OD2_VERSION "1.6.36"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -304,7 +304,9 @@ typedef struct {
 } Wsola;
 
 /* ---- stick FX (fx.c) ---------------------------------------------------- */
-enum { FX_OFF, FX_LPF, FX_HPF, FX_ECHO, FX_REVERB, FX_ROLL, FX_GATE, FX_CRUSH, FX_FLANGER, FX_NOISE, NFX };
+enum { FX_OFF, FX_LPF, FX_HPF, FX_ECHO, FX_REVERB, FX_ROLL, FX_GATE, FX_CRUSH, FX_FLANGER, FX_NOISE,
+       FX_PHASER, FX_ALARM, FX_SWEEP, FX_AUTOFILT, FX_ECHOOUT, FX_RESONATE, FX_MODULATE, FX_WARP, FX_SLICE, FX_JUGGLE,
+       NFX };
 extern const char *FX_NAMES[NFX], *FX_SHORT[NFX];
 #define FL_MAX 1024
 typedef struct FxSlot {
@@ -320,12 +322,30 @@ typedef struct FxSlot {
     float  c_hold[2], c_ph;                              /* crush */
     float  fl[2][FL_MAX]; int fw; double lfo;            /* flanger */
     uint32_t rng; float n_ic[2];                         /* noise */
+    /* --- newer FX (1.6.4x, from the djay-Pro set) --- */
+    float  ps[2][16];      /* phaser: 1st-order allpass states, 2ch x 8 stages (x2 floats/stage) */
+    double plfo;           /* phaser LFO phase */
+    float  as[2];          /* alarm: osc phase, osc frequency tweak */
+    double ac_ph;          /* alarm carrier phase */
+    float  sw;             /* noise-sweep: rising phase counter */
+    float  dry;            /* echo/output: dry-kill ramp (ecout, resonant feeds) */
+    double rf[2];          /* resonate: comb delay-length LFO / state, 2ch */
+    float  cmb;            /* resonate: comb feedback level */
+    double m_ph;           /* modulate LFO phase */
+    float  ws;             /* warp: doppler rate / read-ramp target */
+    float  w_ph;           /* warp: read-ramp phase, 0..1 */
+    int    west;           /* warp: 0 ramping down, 1 ramping up */
+    float  sl[4];          /* slice: slice-length-divisor, buffer pos, cap, fader */
+    int    s_bank;         /* slice: recirculating bank flag */
+    float  jg[4];          /* juggle: A seg pos, B seg pos, xfade, gate */
+    double j_ph;           /* juggle: switching phase */
 } FxSlot;
 void  fx_init(FxSlot *s, int rate);
 void  fx_init_filter(FxSlot *s);
 void  fx_process(FxSlot *s, int type, float amount, float *buf, int n, double bpm, double phase0, int rate);
 float fx_filter_hz(int type, float amount);
 float fx_division(float amount);
+int   fx_needs_cpu(int effect);
 
 /* ---- decks & mixer (engine.c) ------------------------------------------ */
 #define NHOTCUES 8

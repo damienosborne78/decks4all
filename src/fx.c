@@ -15,8 +15,23 @@
 #include <stdlib.h>
 #include <string.h>
 
-const char *FX_NAMES[NFX] = { "OFF", "LOW-PASS", "HIGH-PASS", "ECHO", "REVERB", "ROLL", "GATE", "CRUSH", "FLANGER", "NOISE" };
-const char *FX_SHORT[NFX] = { "OFF", "LPF", "HPF", "ECHO", "VERB", "ROLL", "GATE", "CRUSH", "FLANGE", "NOISE" };
+const char *FX_NAMES[NFX] = { "OFF", "LOW-PASS", "HIGH-PASS", "ECHO", "REVERB", "ROLL", "GATE", "CRUSH", "FLANGER", "NOISE",
+    "PHASER", "ALARM", "SWEEP", "AUTO-FILTER", "ECHO OUT", "RESONATE", "MODULATE", "WARP", "SLICE", "JUGGLE" };
+const char *FX_SHORT[NFX] = { "OFF", "LPF", "HPF", "ECHO", "VERB", "ROLL", "GATE", "CRUSH", "FLANGE", "NOISE",
+    "PHAS", "ALRM", "SWP", "A-FLT", "ECHOUT", "RESO", "MOD", "WARP", "SLICE", "JUGL" };
+
+/* Which of the added FX are heavy enough that turning them on on a slow
+ * device (single/dual-core) should warn the user.  The core, long-standing
+ * effects stay free -- only the newest DSP ramps CPU. */
+int fx_needs_cpu(int e) {
+    switch (e) {
+    case FX_PHASER: case FX_RESONATE: case FX_MODULATE:
+    case FX_WARP:   case FX_SLICE:    case FX_JUGGLE:
+    case FX_SWEEP:  case FX_AUTOFILT:
+        return 1;                                  /* best on 4+ cores */
+    default: return 0;
+    }
+}
 
 #define ECHO_MAX (48000 * 3)
 #define ROLL_MAX (48000 * 2)
@@ -80,7 +95,13 @@ static void reset_state(FxSlot *s, int type) {
     s->r_state = 0; s->r_xf = 0;
     s->g_env = 1; s->c_ph = 0; s->fw = 0; s->n_ic[0] = s->n_ic[1] = 0;
     memset(s->fl, 0, sizeof s->fl);
-    if (type == FX_ECHO) s->clear_pos = 0;          /* stale echo: clear lazily */
+    memset(s->ps, 0, sizeof s->ps); s->plfo = 0;
+    s->as[0] = s->as[1] = 0; s->ac_ph = 0; s->sw = 0; s->dry = 1.f;
+    s->rf[0] = s->rf[1] = 0; s->cmb = 0.85f; s->m_ph = 0;
+    s->ws = 0; s->w_ph = 0; s->west = 0;
+    s->sl[0]=s->sl[1]=s->sl[2]=s->sl[3]=0; s->s_bank = 0;
+    s->jg[0]=s->jg[1]=s->jg[2]=s->jg[3]=0; s->j_ph = 0;
+    if (type == FX_ECHO || type == FX_ECHOOUT || type == FX_WARP) s->clear_pos = 0; /* stale eb: clear lazily */
     if (type == FX_REVERB) {
         int total = 0; for (int i = 0; i < 4; i++) total += s->rc_len[i];
         for (int c = 0; c < 2; c++) for (int i = 0; i < 2; i++) total += s->ra_len[c][i];
@@ -331,6 +352,245 @@ static void run_noise(FxSlot *s, float *buf, int n, int rate) {
     }
 }
 
+/* ---- phaser: 8 cascaded first-order all-pass stages, LFO-swept ------------ */
+static void run_phaser(FxSlot *s, float *buf, int n, double bpm, int rate) {
+    float a = s->amt;
+    double b = bpm > 0 ? bpm : 120.0;
+    double inc = (b / 60.0) / 8.0 / rate;            /* ~one sweep per 8 beats */
+    float mix = clampf(a * 1.6f, 0, 1) * 0.7f;
+    float l0 = fast_sin_full((float)s->plfo), l1 = fast_sin_full((float)(s->plfo + inc * n));
+    float fb = 0.35f * a;                            /* resonant feedback */
+    for (int i = 0; i < n; i++) {
+        float lf = l0 + (l1 - l0) * i / n;
+        float cf = 0.45f + 0.5f * (0.5f + 0.5f * lf); /* all-pass coeff sweep */
+        float g = cf; if (g > 0.99f) g = 0.99f; if (g < -0.99f) g = -0.99f;
+        for (int c = 0; c < 2; c++) {
+            float x = buf[2 * i + c] + fb * s->ps[c][1];
+            for (int k = 0; k < 8; k++) {
+                float xm = s->ps[c][2 * k], ym = s->ps[c][2 * k + 1];
+                float y = g * x + xm - g * ym;        /* H=(g+z)/(1+gz), all-pass */
+                s->ps[c][2 * k] = x; s->ps[c][2 * k + 1] = y;
+                x = y;
+            }
+            buf[2 * i + c] = buf[2 * i + c] * (1.f - mix) + x * mix;
+        }
+    }
+    s->plfo += inc * n; s->plfo -= floor(s->plfo);
+}
+
+/* ---- alarm: rising two-tone siren (jet / emergency moon) ------------------ */
+static void run_alarm(FxSlot *s, float *buf, int n, int rate) {
+    float a = s->amt;
+    float lvl = 0.35f * a;
+    for (int i = 0; i < n; i++) {
+        /* carrier sweeps up 400 -> 1600 Hz, plus a warble on a second osc */
+        float f0 = 400.f + 1200.f * s->as[0];
+        s->ac_ph += f0 / rate; if (s->ac_ph >= 1) s->ac_ph -= 1;
+        s->as[0] += 2.2f / rate; if (s->as[0] > 1.f) s->as[0] = 1.f;
+        float w = fast_sin_full((float)s->ac_ph);
+        float w2 = fast_sin_full((float)(s->ac_ph * 1.005f));       /* beating */
+        float v = 0.7f * w + 0.3f * w2;
+        buf[2 * i] += v * lvl; buf[2 * i + 1] += v * lvl * 0.92f;
+    }
+}
+
+/* ---- noise sweep: white-noise riser, cutoff ramps with the hold ----------- */
+static void run_sweep(FxSlot *s, float *buf, int n, int rate) {
+    float a = s->amt;
+    s->sw += n / (float)rate * 0.5f;                 /* 0..~1 over 2s of hold */
+    float t = s->sw; if (t > 1.f) t = 1.f;
+    float fc = 250.f * fast_powf(40.f, t), nyq = rate * 0.45f; if (fc > nyq) fc = nyq;
+    float g = fast_tanpif(fc / rate), k = 1.2f;
+    float a1 = 1.f / (1.f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    float lvl = 0.28f * a * (0.4f + 0.6f * t);
+    for (int i = 0; i < n; i++) {
+        float v0 = frand(&s->rng);
+        float v3 = v0 - s->n_ic[1];
+        float v1 = a1 * s->n_ic[0] + a2 * v3;
+        float v2 = s->n_ic[1] + a2 * s->n_ic[0] + a3 * v3;
+        s->n_ic[0] = 2 * v1 - s->n_ic[0]; s->n_ic[1] = 2 * v2 - s->n_ic[1];
+        float hp = (v0 - k * v1 - v2) * lvl;
+        buf[2 * i] += hp; buf[2 * i + 1] += hp * 0.9f;
+    }
+}
+
+/* ---- auto-filter: the dedicated filter, cutoff pushed by an LFO ----------- */
+static void run_autofilt(FxSlot *s, float *buf, int n, double bpm, int rate) {
+    float a = s->amt;
+    double b = bpm > 0 ? bpm : 120.0;
+    double inc = (b / 60.0) / 2.0 / rate;            /* one sweep per 2 beats */
+    float l0 = fast_sin_full((float)s->m_ph), l1 = fast_sin_full((float)(s->m_ph + inc * n));
+    float wet = clampf(a * 1.3f, 0, 1);
+    for (int i = 0; i < n; i++) {
+        float lf = l0 + (l1 - l0) * i / n;
+        float cut = 300.f * fast_powf(40.f, 0.5f + 0.5f * lf);
+        float nyq = rate * 0.45f; if (cut > nyq) cut = nyq;
+        float g = fast_tanpif(cut / rate);
+        const float K[2] = { 1.85f, 0.66f };
+        float A1[2], A2[2], A3[2];
+        for (int st = 0; st < 2; st++) { A1[st] = 1.f/(1.f+g*(g+K[st])); A2[st]=g*A1[st]; A3[st]=g*A2[st]; }
+        for (int c = 0; c < 2; c++) {
+            float v = buf[2 * i + c], x = v;
+            for (int st = 0; st < 2; st++) {
+                float *ic = s->f_ic[st][c];
+                float v3 = x - ic[1];
+                float v1 = A1[st]*ic[0] + A2[st]*v3;
+                float v2 = ic[1] + A2[st]*ic[0] + A3[st]*v3;
+                ic[0] = 2*v1 - ic[0]; ic[1] = 2*v2 - ic[1];
+                x = v2;
+            }
+            buf[2 * i + c] = v * (1.f - wet) + x * wet;
+        }
+    }
+    s->m_ph += inc * n; s->m_ph -= floor(s->m_ph);
+}
+
+/* ---- echo out: the dedicated echo, dry killed so only the tail is heard -- */
+static void run_echoout(FxSlot *s, float *buf, int n, double bpm, int rate) {
+    float a = s->amt;
+    float div = 0.25f;
+    float D = (float)(div * 60.0 / (bpm > 0 ? bpm : 120.0) * rate);
+    if (D < 64) D = 64; if (D > ECHO_MAX - 4) D = ECHO_MAX - 4;
+    if (s->ed <= 0) s->ed = D;
+    /* kill the dry the moment the FX engages; bring it back on release */
+    float dry0 = s->dry;
+    float send1 = clampf((a - 0.03f) / 0.15f, 0, 1);
+    const float fb = 0.55f;
+    for (int i = 0; i < n; i++) {
+        float dry = dry0 + ((a > 0.04f ? 0.f : 1.f) - dry0) * (i + 1) / n;
+        float yl, yr; echo_tap(s, s->ed, &yl, &yr);
+        float in = (buf[2 * i] + buf[2 * i + 1]) * 0.5f * send1;
+        s->elp[0] += (yl - s->elp[0]) * 0.4f; s->elp[1] += (yr - s->elp[1]) * 0.4f;
+        s->eb[2 * s->ew]     = in + s->elp[1] * fb;
+        s->eb[2 * s->ew + 1] = s->elp[0] * fb;
+        if (++s->ew >= ECHO_MAX) s->ew = 0;
+        buf[2 * i]     = buf[2 * i] * dry + yl * 0.95f;
+        buf[2 * i + 1] = buf[2 * i + 1] * dry + yr * 0.95f;
+    }
+    s->dry = a > 0.04f ? 0.f : 1.f;
+}
+
+/* ---- resonate: a tuned resonant band that winds up like a whistle -------- */
+static void run_resonate(FxSlot *s, float *buf, int n, double bpm, int rate) {
+    float a = s->amt;
+    double b = bpm > 0 ? bpm : 120.0;
+    double inc = (b / 60.0) / 4.0 / rate;
+    float l0 = fast_sin_full((float)s->plfo), l1 = fast_sin_full((float)(s->plfo + inc * n));
+    /* damped oscillator 2-pole: y[n] = 2 r cos(w) y[n-1] - r^2 y[n-2] + g x   */
+    /* r in [0.87, 0.99] -> always stable; gain normalized so out stays bounded. */
+    float r = 0.87f + 0.12f * a, lvl = 0.35f * a;
+    float g = (1.f - r) * 2.0f;                        /* keep peak ~ input */
+    for (int i = 0; i < n; i++) {
+        float lf = l0 + (l1 - l0) * i / n;
+        float f = 200.f * fast_powf(24.f, 0.5f + 0.5f * lf);   /* 200..4.8k */
+        float nyq = rate * 0.45f; if (f > nyq) f = nyq;
+        float w = 6.2831853f * f / rate, c = fast_cosf_q(w);
+        float coef = 2.f * r * c;                      /* stable, |coef|<2r */
+        for (int ch = 0; ch < 2; ch++) {
+            float y1 = s->ps[ch][0], y2 = s->ps[ch][1];
+            float out = coef * y1 - r * r * y2 + g * buf[2 * i + ch];
+            s->ps[ch][1] = y1; s->ps[ch][0] = out;
+            buf[2 * i + ch] = buf[2 * i + ch] * (1.f - lvl) + out * lvl;
+        }
+    }
+    s->plfo += inc * n; s->plfo -= floor(s->plfo);
+}
+
+/* ---- modulate: slow deep chorus-style detuned delay ----------------------- */
+static void run_modulate(FxSlot *s, float *buf, int n, double bpm, int rate) {
+    float a = s->amt;
+    double b = bpm > 0 ? bpm : 120.0;
+    double inc = (b / 60.0) / 4.0 / rate;
+    float mix = clampf(a * 1.4f, 0, 1) * 0.6f;
+    float l0 = fast_sin_full((float)s->m_ph), l1 = fast_sin_full((float)(s->m_ph + inc * n));
+    for (int i = 0; i < n; i++) {
+        float lf = l0 + (l1 - l0) * i / n;
+        float dms = 3.f + 9.f * a * (0.5f + 0.5f * lf);
+        float d = dms * 0.001f * rate; if (d > FL_MAX - 4) d = FL_MAX - 4;
+        float rp = s->fw - d; if (rp < 0) rp += FL_MAX;
+        int r0 = (int)rp; float fr = rp - r0; int r1 = (r0 + 1) & (FL_MAX - 1);
+        for (int c = 0; c < 2; c++) {
+            float y = s->fl[c][r0] + (s->fl[c][r1] - s->fl[c][r0]) * fr;
+            s->fl[c][s->fw] = buf[2 * i + c] + y * 0.35f;
+            buf[2 * i + c] = buf[2 * i + c] * (1.f - mix) + y * mix * 1.6f;
+        }
+        s->fw = (s->fw + 1) & (FL_MAX - 1);
+    }
+    s->m_ph += inc * n; s->m_ph -= floor(s->m_ph);
+}
+
+/* ---- warp: tape-style time glide, the deck slows then returns ------------- */
+static void run_warp(FxSlot *s, float *buf, int n, int rate) {
+    float a = s->amt;
+    if (!s->west) { s->ws += 2.0f * n / rate; if (s->ws > 1.f) { s->ws = 1.f; s->west = 1; } }
+    else         { s->ws -= 1.5f * n / rate; if (s->ws <= 0) { s->ws = 0; s->west = 0; } }
+    float spd = 1.f - 0.55f * a * s->ws;              /* 1x -> ~0.45x */
+    float wet = clampf(a * 1.2f, 0, 1);
+    float *p = s->eb;                                 /* reuse echo buffer */
+    for (int i = 0; i < n; i++) {
+        s->w_ph += spd; if (s->w_ph < 0) s->w_ph += ECHO_MAX; if (s->w_ph >= ECHO_MAX) s->w_ph -= ECHO_MAX;
+        int ri = (int)s->w_ph; int r1 = ri + 1 == ECHO_MAX ? 0 : ri + 1;
+        float fr = s->w_ph - ri;
+        float y = p[2 * ri] + (p[2 * r1] - p[2 * ri]) * fr;
+        /* a second tap, slowed, for a chorus-like divergence */
+        s->fw += 1; if (s->fw >= ECHO_MAX) s->fw = 0;
+        p[2 * s->fw] = buf[2 * i]; p[2 * s->fw + 1] = buf[2 * i + 1];
+        buf[2 * i] = buf[2 * i] * (1.f - wet) + y * wet;
+        buf[2 * i + 1] = buf[2 * i + 1] * (1.f - wet) + y * wet;
+    }
+}
+
+/* ---- slice: beat-sliced chop, retriggers each sub-division --------------- */
+static void run_slice(FxSlot *s, float *buf, int n, double bpm, double phase0, int rate) {
+    float a = s->amt;
+    float div = division(a);                          /* 1/2 .. 1/16 */
+    double b = bpm > 0 ? bpm : 120.0;
+    int len = (int)(div * 60.0 / b * rate); if (len < 64) len = 64; if (len > ROLL_MAX) len = ROLL_MAX;
+    if (s->r_state == 0) { s->r_state = 1; s->r_len = len; s->r_pos = 0; s->r_cap = 0; s->sl[3] = 1.f; }
+    else if (len != s->r_len) { s->r_len = len; s->r_pos = 0; s->r_cap = 0; }
+    for (int i = 0; i < n; i++) {
+        float l = buf[2 * i], r = buf[2 * i + 1];
+        if (s->r_state == 1) {                       /* capture one division */
+            s->ro[2 * s->r_pos] = l; s->ro[2 * s->r_pos + 1] = r;
+            if (++s->r_pos >= s->r_len) { s->r_state = 2; s->r_pos = 0; s->r_cap = s->r_len; }
+        } else if (s->r_state == 2) {                /* chop: gate within the loop */
+            float e = s->r_pos < s->r_len * 0.5f ? 1.f : 0.f;
+            s->sl[3] += (e - s->sl[3]) * 0.1f;
+            buf[2 * i]     = s->ro[2 * s->r_pos] * s->sl[3];
+            buf[2 * i + 1] = s->ro[2 * s->r_pos + 1] * s->sl[3];
+            if (++s->r_pos >= s->r_len) s->r_pos = 0;
+        }
+        (void)l; (void)r; (void)phase0;
+    }
+}
+
+/* ---- juggle: two captured slices alternating (scratch-style) ------------- */
+static void run_juggle(FxSlot *s, float *buf, int n, double bpm, double phase0, int rate) {
+    float a = s->amt;
+    float div = division(a);
+    double b = bpm > 0 ? bpm : 120.0;
+    int len = (int)(div * 60.0 / b * rate); if (len < 64) len = 64; if (len > ROLL_MAX / 2) len = ROLL_MAX / 2;
+    if (s->r_state == 0) { s->r_state = 1; s->r_len = len; s->r_pos = 0; s->jg[0]=0; s->jg[1]=0; s->sl[3]=1.f; }
+    else if (len != s->r_len) { s->r_len = len; s->r_pos = 0; }
+    for (int i = 0; i < n; i++) {
+        float l = buf[2 * i], r = buf[2 * i + 1];
+        if (s->r_state == 1) {                       /* capture slice A + B */
+            s->ro[2 * s->r_pos] = l; s->ro[2 * s->r_pos + 1] = r;
+            s->ro[2 * (s->r_pos + len)] = l; s->ro[2 * (s->r_pos + len) + 1] = r;
+            if (++s->r_pos >= s->r_len) { s->r_state = 2; s->r_pos = 0; }
+        } else if (s->r_state == 2) {
+            /* count a beat, then alternate which slice is played */
+            s->jg[2] += 1.f / rate; double beat = 60.0 / b;
+            int side = ((int)(s->jg[2] / beat)) & 1;
+            int p = s->r_pos + (side ? len : 0);
+            buf[2 * i]     = s->ro[2 * p] * s->sl[3];
+            buf[2 * i + 1] = s->ro[2 * p + 1] * s->sl[3];
+            if (++s->r_pos >= s->r_len) s->r_pos = 0;
+        }
+        (void)l; (void)r; (void)phase0;
+    }
+}
+
 /* ---- dispatcher ----------------------------------------------------------- */
 void fx_process(FxSlot *s, int type, float target, float *buf, int n, double bpm, double phase0, int rate) {
     /* Restoring the host selection after a remote gesture must let the
@@ -344,7 +604,8 @@ void fx_process(FxSlot *s, int type, float target, float *buf, int n, double bpm
     s->target = target;
     s->amt += (target - s->amt) * 0.3f;               /* ~5 ms smoothing */
     if (s->amt < 1e-4f && target == 0) s->amt = 0;
-    int spill = type == FX_ECHO || type == FX_REVERB;
+    int spill = type == FX_ECHO || type == FX_REVERB || type == FX_ECHOOUT ||
+                type == FX_RESONATE || type == FX_WARP;
     if (s->amt > 0) {
         s->clear_pos = -1;
         if (s->amt > s->peak) s->peak = s->amt;
@@ -369,5 +630,15 @@ void fx_process(FxSlot *s, int type, float target, float *buf, int n, double bpm
     case FX_CRUSH:   run_crush(s, buf, n); break;
     case FX_FLANGER: run_flanger(s, buf, n, bpm, rate); break;
     case FX_NOISE:   run_noise(s, buf, n, rate); break;
+    case FX_PHASER:    run_phaser(s, buf, n, bpm, rate); break;
+    case FX_ALARM:     run_alarm(s, buf, n, rate); break;
+    case FX_SWEEP:     run_sweep(s, buf, n, rate); break;
+    case FX_AUTOFILT:  run_autofilt(s, buf, n, bpm, rate); break;
+    case FX_ECHOOUT:   run_echoout(s, buf, n, bpm, rate); break;
+    case FX_RESONATE:  run_resonate(s, buf, n, bpm, rate); break;
+    case FX_MODULATE:  run_modulate(s, buf, n, bpm, rate); break;
+    case FX_WARP:      run_warp(s, buf, n, rate); break;
+    case FX_SLICE:     run_slice(s, buf, n, bpm, phase0, rate); break;
+    case FX_JUGGLE:    run_juggle(s, buf, n, bpm, phase0, rate); break;
     }
 }

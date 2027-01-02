@@ -346,6 +346,65 @@ void hotcue_save(const char *dir, const char *path, const double *cues) {
     if (fclose(f) == 0) plat_replace_file(tmp, fn); else remove(tmp);
 }
 
+/* --- variable-tempo map persistence (additive to the .grid override) -------
+ * The map rides in the SAME .grid file the scalar override uses: after the
+ * bpm/first_beat lines, `section_<n>_pos` + `section_<n>_bpm` for every anchor.
+ * n == 1 (or no section lines) means a constant grid -- identical file, so old
+ * decks4all and any track without a map read it unchanged. */
+
+/* Append the map's section lines to an open .grid file. */
+static void grid_map_write(FILE *f, const GridMap *gm) {
+    for (int i = 0; i < gm->n; i++)
+        fprintf(f, "section_%d_pos = %.6f\nsection_%d_bpm = %.6f\n",
+                i, gm->s[i].pos, i, gm->s[i].bpm);
+}
+
+void grid_override_save_map(const char *dir, const char *path, const GridMap *gm) {
+    if (gm->n < 1) return;
+    char fn[1200], tmp[1300]; grid_file(dir, path, fn, sizeof fn);
+    snprintf(tmp, sizeof tmp, "%s.tmp", fn);
+    FILE *f = fopen(tmp, "w");
+    if (!f) { od2_log("grid: cannot write %s", fn); return; }
+    const char *b = strrchr(path, '/');
+    fprintf(f, "# decks4all grid edit for %s\nbpm = %.6f\nfirst_beat = %.6f\n",
+            b ? b + 1 : path, gm->s[0].bpm, gm->s[0].pos);
+    grid_map_write(f, gm);
+    if (fclose(f) == 0) plat_replace_file(tmp, fn); else remove(tmp);
+}
+
+/* Load a map override.  Returns 1 and fills *gm when the file has >= 2
+ * sections (a genuine tempo map); a plain scalar override or no file leaves
+ * *gm untouched and returns 0 (caller keeps the constant grid). */
+int grid_override_load_map(const char *dir, const char *path, GridMap *gm) {
+    char fn[1200]; grid_file(dir, path, fn, sizeof fn);
+    FILE *f = fopen(fn, "r");
+    if (!f) { strcat(fn, ".rb"); f = fopen(fn, "r"); }
+    if (!f) return 0;
+    double b = 0, o = -1, cpos[GM_MAX], cbpm[GM_MAX];
+    memset(cpos, 0, sizeof cpos); memset(cbpm, 0, sizeof cbpm);
+    char line[160];
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, " bpm = %lf", &b) == 1) continue;
+        int idx; double v;
+        if (sscanf(line, " section_%d_pos = %lf", &idx, &v) == 2 && idx >= 0 && idx < GM_MAX && v >= 0) cpos[idx] = v;
+        else if (sscanf(line, " section_%d_bpm = %lf", &idx, &v) == 2 && idx >= 0 && idx < GM_MAX && v >= 30 && v <= 300) cbpm[idx] = v;
+        else sscanf(line, " first_beat = %lf", &o);
+    }
+    fclose(f);
+    if (b < 30 || b > 300 || o < 0) return 0;
+    /* a real map requires >= 2 monotonic sections after first_beat=o */
+    gm->s[0].pos = o; gm->s[0].bpm = b; gm->n = 1;
+    int have = 1;
+    for (int i = 1; i < GM_MAX; i++) {
+        if (cpos[i] > o && cbpm[i] > 0 && cpos[i] > gm->s[gm->n - 1].pos) {
+            if (gm->n >= GM_MAX) break;
+            gm->s[gm->n].pos = cpos[i]; gm->s[gm->n].bpm = cbpm[i]; gm->n++;
+            have = 2;
+        }
+    }
+    return have >= 2;                                /* real map only when >1 section */
+}
+
 void grid_override_clear(const char *dir, const char *path) {
     char fn[1200]; grid_file(dir, path, fn, sizeof fn);
     remove(fn);
@@ -368,6 +427,10 @@ void grid_apply_override(const char *dir, const char *path, AnalysisResult *r) {
  * keeping the user's downbeat (first_beat).  A deliberate whole-number grid,
  * or a genuinely decimal tempo (analysis stays decimal), is never touched. */
 void grid_refresh_override(const char *dir, const char *path, AnalysisResult *r) {
+    /* a hand-built multi-section tempo map is never touched by re-analysis:
+     * keep it as-is (cache_load already applied it to the result). */
+    GridMap gm;
+    if (grid_override_load_map(dir, path, &gm)) { r->gmap = gm; return; }
     double b, o;
     if (!grid_override_load(dir, path, &b, &o)) return;      /* no override: nothing to do */
     double rb = r->bpm, whole = round(rb);
@@ -386,7 +449,14 @@ void grid_refresh_override(const char *dir, const char *path, AnalysisResult *r)
 
 int cache_load(const char *dir, const char *path, AnalysisResult *r) {
     if (cache_load_raw(dir, path, r) != 0) return -1;
-    grid_apply_override(dir, path, r);
+    /* a tempo map override supersedes the scalar grid: carry it after the
+     * AnalysisResult so apply_result can install >1 section onto the track */
+    if (grid_override_load_map(dir, path, &r->gmap)) {
+        r->bpm = r->gmap.s[0].bpm; r->first_beat = r->gmap.s[0].pos; r->bar_phase = 0;
+        r->user_grid = 1;
+    } else {
+        grid_apply_override(dir, path, r);
+    }
     return 0;
 }
 
@@ -496,6 +566,8 @@ static void apply_loudness(Track *t, const AnalysisResult *r) {
 
 static void apply_result(Track *t, const AnalysisResult *r) {
     t->bpm = r->bpm; t->first_beat = r->first_beat; t->bar_phase = r->bar_phase;
+    /* install a tempo map when analysis produced one; otherwise constant */
+    if (r->gmap.n > 1) t->gmap = r->gmap; else gm_from_single(&t->gmap, t->first_beat, t->bpm);
     t->audio_start = r->audio_start; t->default_cue = r->default_cue; t->wave_gain = r->wave_gain;
     apply_loudness(t, r);
     atomic_store_explicit(&t->analysed, r->bpm > 0 ? 1 : -1, memory_order_release);

@@ -34,6 +34,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <math.h>
 #include <unistd.h>
 
 #define SM2_DESC "Serato Markers2"
@@ -395,6 +396,118 @@ uint8_t *serato_flac_read(const char *path, int *outlen) {
         pos = blk_end;
     }
     free(f); return NULL;
+}
+
+/* ---- Serato BeatGrid (variable-tempo tempo map) ----------------------------
+ * Reverse-engineered binary format (serato-tools docs/serato_beatgrid.md):
+ *   header:  01 00
+ *   count:   u32  = number of markers
+ *   non-terminal marker:  f32 position (seconds)  +  u32 beats-till-next
+ *   terminal marker:      f32 position (seconds)  +  f32 BPM
+ *   footer:  0x37
+ * A flexible/variable-tempo grid drops a marker wherever the BPM changes,
+ * so beats stay constant inside a section (Mixxx/Serato share this math).
+ * We write POSITIONS as f32 (the format's type); re-parse returns them as-is,
+ * so a track that only ever had one BPM round-trips byte-for-byte. */
+#define SGB_FOOTER 0x37
+
+static inline void put32f(uint8_t *p, float v){ uint32_t u; memcpy(&u, &v, 4); put32be(p, u); }
+static inline float get32f(const uint8_t *p){ uint32_t u = get32be(p); float v; memcpy(&v, &u, 4); return v; }
+
+/* Build a BeatGrid blob from a tempo map.  beats_till[i] = whole beats from
+ * marker i until the next marker (the last marker is the terminal BPM pair).
+ * Returns malloc'd blob, *outlen set.  Falls back to a single-terminal grid
+ * (one marker, its BPM) when gm has one section. */
+int serato_beatgrid_build(const GridMap *gm, uint8_t **out, int *outlen) {
+    if (gm->n < 1) return -1;
+    /* size = 2 header + 4 count + n*8 (non-terminal) or 8 (terminal) + 1 footer */
+    size_t total = 2 + 4 + (size_t)gm->n * 8 + 1;
+    uint8_t *b = malloc(total);
+    if (!b) return -1;
+    size_t p = 0;
+    b[p++] = 0x01; b[p++] = 0x00;                 /* header */
+    put32be(b + p, (uint32_t)gm->n); p += 4;      /* marker count */
+    for (int i = 0; i < gm->n; i++) {
+        put32f(b + p, (float)gm->s[i].pos); p += 4;
+        if (i + 1 < gm->n) {
+            /* beats-till-next from this marker's pos to the next's, at THIS bpm */
+            double dt = gm->s[i + 1].pos - gm->s[i].pos;
+            uint32_t beats = (uint32_t)lround(dt * gm->s[i].bpm / 60.0);
+            if (beats < 1) beats = 1;
+            put32be(b + p, beats); p += 4;
+        } else {
+            put32f(b + p, (float)gm->s[i].bpm); p += 4;   /* terminal BPM */
+        }
+    }
+    b[p++] = SGB_FOOTER;
+    *out = b; *outlen = (int)total;
+    return 0;
+}
+
+/* Parse a BeatGrid blob back into a GridMap.  Returns 1 on success.  The
+ * first marker's position becomes the first section (first_beat) and its BPM.
+ * A terminal BPM pair (last marker) gives that section's tempo. */
+int serato_beatgrid_parse(const uint8_t *blob, int blen, GridMap *gm) {
+    if (!blob || blen < 2 + 4 + 1 || blob[0] != 0x01 || blob[1] != 0x00) return 0;
+    uint32_t n = get32be(blob + 2);
+    if (n < 1 || n > GM_MAX) return 0;
+    size_t need = 2 + 4 + (size_t)n * 8 + 1;
+    if ((size_t)blen < need) return 0;
+    size_t p = 2 + 4; int g = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        double pos = get32f(blob + p); p += 4;
+        if (i + 1 < n) {
+            /* non-terminal: beats-till-next; we don't need it (positions drive
+             * the map), but we can derive a BPM for this section from it. */
+            uint32_t beats = get32be(blob + p); p += 4;
+            if (beats >= 1 && g + 1 < n) {
+                /* bpm = beats/till via next marker (we'll overwrite with the
+                 * terminal or the next section anyway); keep positions only. */
+                gm->s[g].pos = pos; gm->s[g].bpm = 120.0; g++;
+                (void)beats;
+            }
+        } else {
+            double bpm = get32f(blob + p); p += 4;      /* terminal BPM */
+            gm->s[g].pos = pos; gm->s[g].bpm = bpm; g++;
+        }
+    }
+    /* For non-terminal sections we only captured positions, not BPMs.  That is
+     * enough when the caller only wants the terminal tempo, but a real tempo map
+     * needs every section's BPM.  The beats-till-next field + the next marker's
+     * position reconstruct it: bpm = 60*beats/ (next_pos - pos). */
+    if (g >= 2) {
+        for (int i = 0; i < g - 1; i++) {
+            double dt = gm->s[i + 1].pos - gm->s[i].pos;
+            if (dt > 0) {
+                size_t p2 = 2 + 4 + (size_t)i * 8 + 4;
+                uint32_t beats = get32be(blob + p2);
+                if (beats >= 1) gm->s[i].bpm = 60.0 * beats / dt;
+            }
+        }
+    }
+    gm->n = g;
+    return 1;
+}
+
+/* Round-trip parity: does re-parsing gm produce matching positions/tempi?
+ * Positions must come back exactly.  Tempi can settle to a different value in
+ * the last *fraction* of a beat only: the format stores an INTEGER
+ * beats-till-next between markers, so bpm is quantumised to 60*beats/dt (the
+ * same integer-beat flexibility Serato/Mixxx grids carry).  A < 1.0 BPM move
+ * from that quantisation is expected and harmless -- anchors (positions) are
+ * exact, so the map still locks the downbeats; only sub-section tempo wobbles
+ * by the fraction of a beat the store rounded. */
+int serato_beatgrid_roundtrip(const GridMap *gm) {
+    uint8_t *b; int blen;
+    if (serato_beatgrid_build(gm, &b, &blen) != 0) return 0;
+    GridMap back; memset(&back, 0, sizeof back);
+    int ok = serato_beatgrid_parse(b, blen, &back);
+    free(b);
+    if (!ok || back.n != gm->n) return 0;
+    for (int i = 0; i < gm->n; i++)
+        if (fabs(back.s[i].pos - gm->s[i].pos) > 1e-3 || fabs(back.s[i].bpm - gm->s[i].bpm) > 1.0)
+            return 0;
+    return 1;
 }
 
 /* ---- unified embed API ----------------------------------------------------

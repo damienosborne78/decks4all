@@ -23,10 +23,11 @@
 #include <SDL2/SDL.h>
 #include <stdint.h>
 #include <stdatomic.h>
+#include "gridmap.h"
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.52"
+#define OD2_VERSION "1.6.53"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -129,9 +130,10 @@ typedef struct Track {
     _Atomic int wave_cols;              /* columns published */
 
     _Atomic int analysed;               /* bpm / grid valid */
-    double   bpm;                       /* native tempo */
-    double   first_beat;                /* seconds: a beat on the grid */
+    double   bpm;                       /* native tempo (of the first section) */
+    double   first_beat;                /* seconds: a beat on the grid (first section pos) */
     int      bar_phase;                 /* 0-3: which beat in a 4-beat bar first_beat sits on (0 = downbeat) */
+    GridMap  gmap;                      /* optional tempo map: n==1 == constant bpm above */
     double   audio_start;               /* seconds: first audible sound */
     double   default_cue;               /* seconds */
     float    wave_gain;                 /* display normalisation */
@@ -190,6 +192,7 @@ typedef struct {
     double confidence;
     int    bar_phase;             /* 0-3: beat within a 4-beat bar that first_beat sits on (0 = downbeat) */
     int    user_grid;             /* bpm / first_beat come from the grid editor */
+    GridMap gmap;                 /* optional tempo map (n==1 == constant bpm) */
     float  lufs, lufs_loud;       /* integrated / loud-part (loudest 30 %) loudness, LUFS (LOUD_UNKNOWN: none) */
     float  lufs_top[4];           /* power mean of the loudest 50 / 30 / 20 / 10 % of 3 s windows */
     int    key;                   /* detected key: 0..11 major (root C..B), 12..23 minor, -1 unknown */
@@ -261,6 +264,29 @@ static inline float track_sample(const Track *t, int64_t frame, int ch) {
     return c[((frame & CHUNK_MASK) << 1) + ch] * (1.0f / 32768.0f);
 }
 
+/* ---- variable-tempo grid (gridmap.h) -------------------------------------
+ * A Track carries an optional tempo map (gmap).  n==1 is exactly a constant
+ * grid (s[0].pos == first_beat, s[0].bpm == bpm), so every routing helper falls
+ * back to the classic constant-bpm formula when the track has no real map.
+ * Everything below is what the engine/UI/editor call to read grid positions,
+ * phase and BPM; they are map-aware and constant-tempo tracks are unchanged. */
+static inline void track_grid_from_const(Track *t) {
+    gm_from_single(&t->gmap, t->first_beat, t->bpm);
+}
+static inline double track_bpm_at_sec(const Track *t, double sec) {
+    return t->gmap.n > 1 ? gm_bpm_at(&t->gmap, sec) : t->bpm;
+}
+/* continuous beat number at an absolute track time (a bar line = integer) */
+static inline double track_phase_at_sec(const Track *t, double sec) {
+    return t->gmap.n > 1 ? gm_phase_at(&t->gmap, sec)
+                         : (sec - t->first_beat) * t->bpm / 60.0;
+}
+/* absolute track time of a (possibly fractional) beat number */
+static inline double track_sec_of_phase(const Track *t, double phase) {
+    return t->gmap.n > 1 ? gm_pos_of_phase(&t->gmap, phase)
+                         : t->first_beat + phase * 60.0 / t->bpm;
+}
+
 /* ---- cache (track.c) --------------------------------------------------- */
 /* Grid indices may be negative before the first audible beat. */
 static inline int grid_beat_in_bar(long k, int phase) {
@@ -276,6 +302,8 @@ void cache_save(const char *cache_dir, const char *path, const AnalysisResult *r
 int  grid_override_load(const char *cache_dir, const char *path, double *bpm, double *first_beat);
 void grid_override_save(const char *cache_dir, const char *path, double bpm, double first_beat);
 void grid_override_clear(const char *cache_dir, const char *path);
+int  grid_override_load_map(const char *cache_dir, const char *path, GridMap *gm);  /* 1 when the override is a tempo map (>1 section) */
+void grid_override_save_map(const char *cache_dir, const char *path, const GridMap *gm); /* writes bpm/first_beat + all section lines */
 /* decode check: <cache>/<hash>.chk next to the analysis cache;
  * load: -1 not checked yet, 0 clean, 1 damaged */
 int  check_mark_load(const char *cache_dir, const char *path);
@@ -561,6 +589,10 @@ int     hotcue_load(const char *dir, const char *path, double *cues);   /* NHOTC
 void    hotcue_save(const char *dir, const char *path, const double *cues);
 int     serato_embed_cues(const char *path, const double *cue_sec, int ncue);  /* 0 ok, <0: not supported/failed (sidecar stays primary) */
 int     serato_import_cues(const char *path, double *cue_sec, int ncue);       /* count>0, 0/neg: none */
+/* Serato BeatGrid (variable-tempo tempo map) binary serialisation. */
+int     serato_beatgrid_build(const GridMap *gm, uint8_t **out, int *outlen);  /* malloc'd blob or -1 */
+int     serato_beatgrid_parse(const uint8_t *blob, int blen, GridMap *gm);     /* 1 ok, 0 garbage */
+int     serato_beatgrid_roundtrip(const GridMap *gm);                          /* 1 if build->parse matches gm */
 float   eq_band_gain(float knob);                   /* 0..1 knob -> linear gain */
 float   autogain_db(const Track *t);                /* auto-gain for this track, dB (0 when off / unknown) */
 void    deck_trim(Deck *d, float db);               /* GAIN knob, clamped to +-12 dB */
@@ -789,6 +821,8 @@ void   editor_hotcue_delete(int slot);
 void   editor_hotcue_clear_all(void);
 /* a track's grid, for every deck that has it; the editor's own edits go this way too */
 void   editor_set_grid(Track *t, double bpm, double first_beat, int bar_phase);
+void   editor_set_map(Track *t, const GridMap *gm);            /* apply a full tempo map (gridmap.h) */
+void   editor_anchor_from_bpm(double bpm);                     /* re-set BPM from the editor playhead */
 /* host: an edit from a client, for the track on deck d; saved like one made here */
 void   editor_client_grid(Deck *d, double bpm, double downbeat);
 void   editor_client_hotcue(Deck *d, int slot, double seconds);

@@ -36,15 +36,55 @@ static double norm_fb(double fb, double bpm) {
 void editor_set_grid(Track *t, double bpm, double fb, int phase) {
     engine_lock();
     t->bpm = bpm; t->first_beat = fb; t->bar_phase = phase;
+    gm_from_single(&t->gmap, t->first_beat, t->bpm);
     atomic_store(&t->analysed, 1);
     for (int k = 0; k < 2; k++) {                    /* same file on a deck, other object */
         Track *dt = g_eng.deck[k].track;
         if (dt && dt != t && !strcmp(dt->path, t->path)) {
             dt->bpm = bpm; dt->first_beat = fb; dt->bar_phase = phase;
+            gm_from_single(&dt->gmap, dt->first_beat, dt->bpm);
             atomic_store(&dt->analysed, 1);
         }
     }
     engine_unlock();
+}
+
+/* Apply a full tempo map to a track and every deck holding the same file.
+ * Mirrors editor_set_grid but carries the section list. */
+void editor_set_map(Track *t, const GridMap *gm) {
+    engine_lock();
+    t->gmap = *gm;
+    t->bpm = gm->s[0].bpm;
+    t->first_beat = gm->s[0].pos;
+    t->bar_phase = 0;
+    atomic_store(&t->analysed, 1);
+    for (int k = 0; k < 2; k++) {
+        Track *dt = g_eng.deck[k].track;
+        if (dt && dt != t && !strcmp(dt->path, t->path)) {
+            dt->gmap = *gm;
+            dt->bpm = gm->s[0].bpm;
+            dt->first_beat = gm->s[0].pos;
+            dt->bar_phase = 0;
+            atomic_store(&dt->analysed, 1);
+        }
+    }
+    engine_unlock();
+}
+
+/* Rekordbox "re-set BPM from here": take the current grid, drop every section
+ * at/after the editor playhead, and start a fresh constant section there at
+ * the given BPM.  This is how a drifting tempo is fixed section by section:
+ * park the playhead just before the drift and set the new tempo forward. */
+void editor_anchor_from_bpm(double bpm) {
+    if (!has_grid()) return;
+    if (bpm < 40) bpm = 40; if (bpm > 300) bpm = 300;
+    GridMap gm = g_ed.t->gmap;
+    double p = editor_pos();
+    if (gm_anchor_from(&gm, p, bpm)) {
+        editor_set_map(g_ed.t, &gm);
+        g_ed.dirty = 1; g_ed.dirty_at = now_seconds();
+        g_ed.user_grid = 1;
+    }
 }
 
 static void apply_grid(double bpm, double fb, int phase, int user) {
@@ -76,8 +116,12 @@ static void save_now(void) {
     if (!g_ed.t || !g_ed.dirty) return;
     if (g_ed.user_grid && has_grid() && editor_local_preview_active()) send_grid();
     else if (g_ed.user_grid && has_grid()) {
-        grid_override_save(g_cache_dir, g_ed.t->path, g_ed.t->bpm, g_ed.t->first_beat);
-        od2_log("grid: saved %s  %.3f BPM  first beat %.4f s", g_ed.t->title, g_ed.t->bpm, g_ed.t->first_beat);
+        if (g_ed.t->gmap.n > 1)
+            grid_override_save_map(g_cache_dir, g_ed.t->path, &g_ed.t->gmap);
+        else
+            grid_override_save(g_cache_dir, g_ed.t->path, g_ed.t->bpm, g_ed.t->first_beat);
+        od2_log("grid: saved %s  %.3f BPM  first beat %.4f s  (%d grid sections)",
+                g_ed.t->title, g_ed.t->bpm, g_ed.t->first_beat, g_ed.t->gmap.n);
     }
     g_ed.dirty = 0;
 }
@@ -230,9 +274,16 @@ void editor_toggle_play(void) {
 
 int editor_bar_beat(double s, int *bar, int *beat) {
     if (!has_grid()) return 0;
-    double per = 60.0 / g_ed.t->bpm;
-    long k = (long)floor((s - g_ed.t->first_beat) / per + 1e-6);
-    long grid_beat = k + g_ed.t->bar_phase;
+    Track *t = g_ed.t;
+    long k;
+    if (t->gmap.n > 1) {                     /* map-aware: phase is the beat number */
+        double ph = gm_phase_at(&t->gmap, s);
+        k = (long)floor(ph + 1e-6);
+    } else {
+        double per = 60.0 / t->bpm;
+        k = (long)floor((s - t->first_beat) / per + 1e-6);
+    }
+    long grid_beat = k + t->bar_phase;
     long bar_index = grid_beat >= 0 ? grid_beat / 4 : -((-grid_beat + 3) / 4);
     if (bar_index < 0) return 0;
     *bar = (int)bar_index + 1; *beat = (int)(grid_beat - bar_index * 4) + 1;

@@ -101,11 +101,25 @@ double deck_length(const Deck *d) {
 }
 double deck_beat_phase(const Deck *d) {
     if (!deck_has_grid(d)) return 0;
-    return (d->pos / d->track->rate - d->track->first_beat) * d->track->bpm / 60.0;
+    /* map-aware: a variable-tempo grid returns the continuous beat number;
+     * a constant grid is the empty case of the same formula. */
+    return d->track->gmap.n > 1
+        ? gm_phase_at(&d->track->gmap, deck_seconds(d))
+        : (d->pos / d->track->rate - d->track->first_beat) * d->track->bpm / 60.0;
 }
 
 static double snap_beat(const Deck *d, double pos) {
     if (!g_eng.quantize || !deck_has_grid(d)) return pos;
+    const Track *t = d->track;
+    if (t->gmap.n > 1) {                       /* map-aware: snap in beat space */
+        double sec = pos / t->rate;
+        double q = g_set.quant_div > 1 ? (double)g_set.quant_div : 1.0;
+        double ph = gm_phase_at(&t->gmap, sec);
+        ph = round(ph * q) / q;
+        double s = gm_pos_of_phase(&t->gmap, ph) * t->rate;
+        while (s < 0) s += 60.0 / gm_bpm_at(&t->gmap, sec) * t->rate;
+        return s;
+    }
     double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
     if (g_set.quant_div>1) bf/=g_set.quant_div;
     double k = round((pos - o) / bf);
@@ -121,6 +135,14 @@ static double snap_beat(const Deck *d, double pos) {
  * cue pressed or jumped to while playing lands in time on the grid. */
 static double autocue_snap(const Deck *d, double pos) {
     if (!g_set.cue_quant || !deck_has_grid(d)) return pos;
+    const Track *t = d->track;
+    if (t->gmap.n > 1) {                       /* map-aware: bar lines are more than a beat apart */
+        double sec = pos / t->rate;
+        double step = (double)g_set.cue_quant;  /* beats per bar */
+        double ph = gm_phase_at(&t->gmap, sec);
+        ph = round(ph / step) * step;
+        return gm_pos_of_phase(&t->gmap, ph) * t->rate;
+    }
     double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
     double step = bf * g_set.cue_quant;              /* 1 bar = 4 beats, so step = cue_quant beats */
     double k = round((pos - o) / step);
@@ -130,7 +152,15 @@ static double autocue_snap(const Deck *d, double pos) {
 }
 /* the beat at or just before pos (a beat a few ms ahead counts) */
 static double beat_floor(const Deck *d, double pos) {
-    double bf = beat_frames(d), o = d->track->first_beat * d->track->rate;
+    const Track *t = d->track;
+    if (t->gmap.n > 1) {                       /* map-aware */
+        double sec = pos / t->rate;
+        double q = g_set.quant_div > 1 ? (double)g_set.quant_div : 1.0;
+        double ph = gm_phase_at(&t->gmap, sec);
+        ph = floor(ph * q + 0.04) / q;
+        return gm_pos_of_phase(&t->gmap, ph) * t->rate;
+    }
+    double bf = beat_frames(d), o = t->first_beat * t->rate;
     if (g_set.quant_div>1) bf/=g_set.quant_div;
     double k = floor((pos - o) / bf + 0.04);
     double s = o + k * bf;

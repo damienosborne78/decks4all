@@ -2447,6 +2447,7 @@ static void run_cmd(const char *c) {
     else if (IS("edclose")) editor_close();
     else if (IS("edshift")) editor_shift_ms(v);
     else if (IS("edbpm")) editor_bpm_set(v);
+    else if (IS("edanchor")) editor_anchor_from_bpm(v);   /* re-set BPM from here: keep the grid before the playhead */
     else if (IS("edbeat")) editor_seek_beats((int)v);
     else if (IS("edlog")) { if (g_ed.t) od2_log("edlog: bpm %.4f first_beat %.4f pos %.4f", g_ed.t->bpm, g_ed.t->first_beat, editor_pos()); }
     else if (IS("edseek")) editor_seek(v);

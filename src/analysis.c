@@ -552,6 +552,75 @@ static int downbeat_phase(const float *low, int n, double first, double period) 
     return (4-best)%4;
 }
 
+typedef struct { double t; int k; } Bt;                  /* a beat: time and grid index */
+
+/* local attack time for the beat nominally at t (steepest log-energy rise in
+ * +/-40 ms on the 1 ms fine envelope); returns t unchanged when nothing loud. */
+static double local_beat(const float *flog, int fn, double t) {
+    int c = (int)(t * FINE_RATE), lo = c - 40, hi = c + 40;
+    if (lo < 2 || hi >= fn - 1) return t;
+    float bd = 0; int bi = -1;
+    for (int i = lo; i <= hi; i++) {
+        float d = flog[i + 1] - flog[i - 2];
+        if (d > bd) { bd = d; bi = i; }
+    }
+    return bi >= 0 && bd > 1.0f ? (double)bi / FINE_RATE : t;
+}
+
+/* Fit a piecewise-constant tempo map to the sorted beat times B[0..nb).
+ * Returns the number of sections written into *gm (>=2 on success).
+ * maxSecs caps the count (a live band rarely needs more than a few). */
+static int fit_tempo_map(const Bt *B, int nb, double fbt, GridMap *gm, int maxSecs) {
+    enum { MIN_BEATS = 8 };
+    const double maxErr = 0.028, maxSum = 0.10;          /* 28 ms, 0.1 s (Mixxx 25/100) */
+    if (nb < MIN_BEATS + 2) return 0;
+    double pos[GM_MAX], bpm[GM_MAX]; int ns = 0;
+    int left = 0;
+    while (left <= nb - MIN_BEATS && ns < maxSecs) {
+        /* grow the section from `left` while its least-squares BPM keeps every
+         * beat within ~28 ms of the line and the running sum within 0.1 s. */
+        int good = left + MIN_BEATS - 1;                 /* last beat that fits so far */
+        double bsl = 0;
+        for (int right = left + MIN_BEATS - 1; right < nb; right++) {
+            int m = right - left + 1;
+            double sx = 0, sy = 0, sxx = 0, sxy = 0;
+            for (int i = left; i <= right; i++) { double x = B[i].k - B[left].k; sx += x; sy += B[i].t; sxx += x * x; sxy += x * B[i].t; }
+            double den = m * sxx - sx * sx; if (den < 1e-12) den = 1e-12;
+            bsl = (m * sxy - sx * sy) / den;
+            double bpm2 = 60.0 / bsl;
+            if (bpm2 < 70 || bpm2 > 140) break;          /* octave guard */
+            double sum = 0; int bad = 0;
+            for (int i = left; i <= right; i++) {
+                double err = B[i].t - (B[left].t + bsl * (B[i].k - B[left].k));
+                if (fabs(err) > maxErr) { bad = 1; break; }
+                sum += err;
+                if (fabs(sum) > maxSum) { bad = 1; break; }
+            }
+            if (bad) break;
+            good = right;                               /* this beat still fits */
+        }
+        int lo = left, hi = good;                       /* accepted beat range */
+        if (hi - lo + 1 < MIN_BEATS) break;             /* can't fit even the minimum */
+        int m = hi - lo + 1;
+        double sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (int i = lo; i <= hi; i++) { double x = B[i].k - B[lo].k; sx += x; sy += B[i].t; sxx += x * x; sxy += x * B[i].t; }
+        double den = m * sxx - sx * sx; if (den < 1e-12) den = 1e-12;
+        double slope = (m * sxy - sx * sy) / den;       /* t = off + slope*k */
+        double sbpm = 60.0 / slope;
+        if (sbpm < 70 || sbpm > 140) break;
+        pos[ns] = B[lo].t;                              /* anchor on the beat itself */
+        bpm[ns] = sbpm;
+        ns++;
+        left = hi + 1;
+    }
+    if (ns < 2) return 0;
+    gm->s[0].pos = fbt; gm->s[0].bpm = bpm[0]; gm->n = 1;
+    for (int i = 1; i < ns && gm->n < GM_MAX; i++) {
+        if (pos[i] > gm->s[gm->n - 1].pos) { gm->s[gm->n].pos = pos[i]; gm->s[gm->n].bpm = bpm[i]; gm->n++; }
+    }
+    return gm->n;
+}
+
 int analyzer_finish(Analyzer *a, AnalysisResult *r) {
     memset(r, 0, sizeof *r);
     if (a->col_acc > 0) wave_push(a);
@@ -936,6 +1005,55 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
     while (fbt < r->audio_start - tol) fbt += period;
     r->first_beat = fbt;                                   /* may be a few ms before 0: still beat 1 */
     r->bar_phase = downbeat_phase(ol, n, fbt * ENV_RATE, period * ENV_RATE);
+
+    /* ---- variable-tempo map: fit the grid to a drifting tempo --------------
+     * Only when there is a real tempo change.  Refine each nominal grid beat
+     * to its local attack, run the piecewise fit, and KEEP the map only if it
+     * clearly beats the single constant grid (so steady tracks are untouched).
+     * GmMap lives in r->gmap; apply_result installs it onto the Track. */
+    if (have_fine && r->duration > 45) {
+        int nb = (int)((r->duration - fbt) / period) + 4;
+        if (nb > 16 && nb < 200000) {
+            Bt *B = malloc((size_t)nb * sizeof(Bt));
+            if (B) {
+                int m = 0;
+                for (int kk = 0; kk < nb; kk++) {
+                    double t = fbt + (double)kk * period;
+                    if (t < 0 || t > r->duration) continue;
+                    B[m].t = local_beat(flog, fn, t);
+                    B[m].k = kk;
+                    m++;
+                }
+                /* reject clearly off-grid refinements (a beat that jumped >3/4
+                 * of a nominal beat is a detection miss, not a tempo change) */
+                int kept = 0;
+                for (int i = 0; i < m; i++)
+                    if (fabs(B[i].t - (fbt + B[i].k * period)) < 0.75 * period) B[kept++] = B[i];
+                m = kept;
+                if (m > 24) {
+                    GridMap cand; fit_tempo_map(B, m, fbt, &cand, GM_MAX);
+                    if (cand.n > 1) {
+                        /* acceptance: map RMS must beat constant by >= 20% and
+                         * both stay sane (map isn't allowed to be worse) */
+                        double e0 = 0, e1 = 0;
+                        for (int i = 0; i < m; i++) {
+                            double d0 = B[i].t - (fbt + B[i].k * period);   /* err vs constant */
+                            double d1 = B[i].t - gm_pos_of_phase(&cand, (double)B[i].k);
+                            e0 += d0 * d0; e1 += d1 * d1;
+                        }
+                        if (e1 < 0.8 * e0) {           /* map holds at least 20% tighter */
+                            r->gmap = cand;
+                            if (getenv("OD2_DEBUG_TEMPO"))
+                                fprintf(stderr, "  grid map: %d sections, fit %.1f <= const %.1f (%.0f%%)\n",
+                                        cand.n, sqrt(e1 / m), sqrt(e0 / m), 100 * (1 - sqrt(e1 / e0)));
+                        }
+                    }
+                }
+                free(B);
+            }
+        }
+    }
+
     free(ol);
     double cue = (fbt - r->audio_start < 4 * period) ? fbt : r->audio_start;
     r->default_cue = cue < 0 ? 0 : cue;

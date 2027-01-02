@@ -1690,11 +1690,19 @@ static void draw_wave(const Deck *d, int y0, int h) {
 
     /* beat grid */
     if (deck_has_grid(d)) {
+        /* With a tempo map, beat positions are not uniform in time; iterate in
+         * beat space (integer phases) and convert back through the map so the
+         * bar/beat lines sit exactly on the grid's bars.  Constant grid is the
+         * same walk with per==60/bpm. */
+        const GridMap *gm = &t->gmap;
+        int mapped = gm->n > 1;
         double per = 60.0 / t->bpm, fb = t->first_beat;
         double tl = pos - cx * spp, tr = pos + (SCREEN_W - cx) * spp;
-        long k0 = (long)ceil((tl - fb) / per), k1 = (long)floor((tr - fb) / per);
+        double ph0 = mapped ? gm_phase_at(gm, tl) : (tl - fb) / per;
+        double ph1 = mapped ? gm_phase_at(gm, tr) : (tr - fb) / per;
+        long k0 = (long)floor(ph0), k1 = (long)ceil(ph1);
         for (long k = k0; k <= k1; k++) {
-            double bt = fb + k * per;
+            double bt = mapped ? gm_pos_of_phase(gm, (double)k) : fb + k * per;
             if (bt < 0) continue;
             float x = (float)(cx + (bt - pos) * pps);
             int bar = grid_beat_in_bar(k, t->bar_phase) == 0;
@@ -3055,11 +3063,15 @@ static void drift_window(int i, const Track *t, double len, int x0, int y0) {
     SDL_Rect dst = { x0, y0, DW, DH };
     if (w->tex) SDL_RenderCopy(R, w->tex, NULL, &dst);
     if (atomic_load(&((Track *)t)->analysed) == 1 && t->bpm > 0) {
-        double per = 60.0 / t->bpm, fb = t->first_beat;
-        long k0 = (long)ceil((c - DSPAN / 2 - fb) / per), k1 = (long)floor((c + DSPAN / 2 - fb) / per);
+        Track *tt = (Track *)t; const GridMap *gm = &tt->gmap; int mapped = gm->n > 1;
+        double per = 60.0 / tt->bpm, fb = tt->first_beat;
+        double tl = c - DSPAN / 2, tr = c + DSPAN / 2;
+        long k0 = (long)floor(mapped ? gm_phase_at(gm, tl) : (tl - fb) / per);
+        long k1 = (long)ceil (mapped ? gm_phase_at(gm, tr) : (tr - fb) / per);
         for (long k = k0; k <= k1; k++) {
-            float x = (float)(x0 + DW / 2 + (fb + k * per - c) * DW / DSPAN);
-            int bar = grid_beat_in_bar(k, t->bar_phase) == 0;
+            double bt = mapped ? gm_pos_of_phase(gm, (double)k) : fb + k * per;
+            float x = (float)(x0 + DW / 2 + (bt - c) * DW / DSPAN);
+            int bar = grid_beat_in_bar(k, tt->bar_phase) == 0;
             if (bar) { col(BARC); SDL_FRect l = { x - 1, (float)y0, 2, DH }; SDL_RenderFillRectF(R, &l); }
             else { cola(TEXT, 110); SDL_FRect l = { x - 0.5f, (float)y0, 1, DH }; SDL_RenderFillRectF(R, &l); }
         }
@@ -3124,10 +3136,13 @@ static void draw_editor(void) {
     else { surface(0, wy, SCREEN_W, wh); text_c(F_SEMI, 17, cx, wy + wh / 2 - 10, DIM, "Loading..."); }
     double pps = SCREEN_W / g_ed.zoom;
     if (grid) {
+        const GridMap *gm = &t->gmap; int mapped = gm->n > 1;
         double per = 60.0 / t->bpm, fb = t->first_beat;
-        long k0 = (long)ceil((pos - cx / pps - fb) / per), k1 = (long)floor((pos + (SCREEN_W - cx) / pps - fb) / per);
+        double tl = pos - cx / pps, tr = pos + (SCREEN_W - cx) / pps;
+        long k0 = (long)floor(mapped ? gm_phase_at(gm, tl) : (tl - fb) / per);
+        long k1 = (long)ceil (mapped ? gm_phase_at(gm, tr) : (tr - fb) / per);
         for (long k = k0; k <= k1; k++) {
-            double bt = fb + k * per;
+            double bt = mapped ? gm_pos_of_phase(gm, (double)k) : fb + k * per;
             if (bt < 0) continue;
             float x = (float)(cx + (bt - pos) * pps);
             int bi = grid_beat_in_bar(k, t->bar_phase);

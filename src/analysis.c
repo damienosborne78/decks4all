@@ -713,7 +713,7 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
              * happens to thin out is not misread. */
             double den = beat_density(ol, n, bb, NULL);
             double s_half, s_cur; refine_t(ol, n, bb / 2, 0.003, &s_half); refine_t(ol, n, bb, 0.003, &s_cur);
-            int halve = bb / 2 >= 40 && den < 0.65 &&
+            int halve = bb / 2 >= 40 && den < 0.85 &&
                         beat_density(ol, n, bb / 2, NULL) > 0.85 &&
                         s_half >= 0.8 * s_cur;
             if (getenv("OD2_DEBUG_TEMPO"))

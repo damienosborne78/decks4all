@@ -3336,11 +3336,14 @@ static void draw_audio(void) {
         int y = top + i * row_h, sel = i == g_ui.sub_sel;
         if (sel) { selbar(0, y, SCREEN_W, row_h - 3); col(TEXT); fill(0, y, 4, row_h - 3); }
         else { col(PANEL); fill(0, y + row_h - 3, SCREEN_W, 1); }
-        int first=count==NAUDIO?3:count-2;
+        /* the two per-deck coloured bars sit on the mode's device rows:
+         * stereo -> deck A/B cue rows (3,4); QUAD -> the stereo pairs (2,3);
+         * TWO -> deck A/B outputs (1,2).  The device-tail rows never get one. */
+        int first = g_set.out_mode==OUT_DECK_QUAD?2:g_set.out_mode==OUT_DECK_TWO?1:3;
         if (i==first || i==first+1) { col(DECKC[i-first]); fill(10, y + 10, 4, row_h - 23); }
         int ty = y + (row_h - 3 - 24) / 2;
         text(F_SEMI, 20, 22, ty, sel ? TEXT : DIM, audio_row_name(i));
-        if (i == 11) {
+        if (i == audio_buffer_row()) {
             /* Master output buffer: a draggable horizontal rail spans the row. */
             const int rx0 = 90, rx1 = SCREEN_W - 20, rw = rx1 - rx0;
             float frac = (float)(g_set.out_buffer - 64) / (4096 - 64);

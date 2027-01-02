@@ -597,10 +597,19 @@ static const char *AUD_NAMES[NAUDIO] = {
     "Output buffer (latency)", "Low-latency output",
 };
 int audio_row_count(void) {
-    return g_set.out_mode==OUT_DECK_QUAD?4:g_set.out_mode==OUT_DECK_TWO?3:NAUDIO;
+    /* Every mode shares the page and always ends with the two device-tail rows
+     * (output buffer + low-latency); only the mode's device rows in the middle
+     * vary.  QUAD: mode, interface, pair A, pair B, buffer, low-latency = 6.
+     * TWO: mode, deck A, deck B, buffer, low-latency = 5. */
+    return g_set.out_mode==OUT_DECK_QUAD?6:g_set.out_mode==OUT_DECK_TWO?5:NAUDIO;
 }
+/* Row index of the per-device tail rows (present in every mode). */
+int audio_buffer_row(void)   { return audio_row_count() - 2; }
+int audio_lowlatency_row(void){ return audio_row_count() - 1; }
 const char *audio_row_name(int i) {
     if (i<0 || i>=audio_row_count()) return "";
+    if (i == audio_buffer_row()) return "Output buffer (latency)";
+    if (i == audio_lowlatency_row()) return "Low-latency output";
     if (i && g_set.out_mode==OUT_DECK_QUAD)
         return i==1?"Audio interface":i==2?"Deck A stereo pair":"Deck B stereo pair";
     if (i && g_set.out_mode==OUT_DECK_TWO) return i==1?"Deck A output":"Deck B output";
@@ -627,6 +636,12 @@ static int buffer_step(int cur, int dir) {
 }
 
 void audio_row_value(int i, char *b, size_t n) {
+    if (i == audio_buffer_row()) {
+        int r = g_eng.rate > 0 ? g_eng.rate : 44100;
+        snprintf(b, n, "%d samples  (%d ms)", g_set.out_buffer, (int)((double)g_set.out_buffer * 1000 / r));
+        return;
+    }
+    if (i == audio_lowlatency_row()) { snprintf(b, n, "%s", g_set.low_latency ? "ON" : "OFF"); return; }
     if (i>0 && g_set.out_mode==OUT_DECK_QUAD) {
         if (i==1) dev_label(g_set.quad_dev,b,n);
         else snprintf(b,n,"%s",((i==3)^g_set.pair_swap)?"3 - 4":"1 - 2");
@@ -708,6 +723,16 @@ void audio_apply_routing(void) {
 
 void audio_row_change(int i, int dir) {
     if (i<0 || i>=audio_row_count()) return;
+    /* The per-device tail rows exist in every mode; handle them before the
+     * mode-specific device rows (whose index range overlaps in QUAD/TWO). */
+    if (i == audio_buffer_row()) {
+        g_set.out_buffer = buffer_step(g_set.out_buffer, dir);
+        g_eng.block = g_set.out_buffer;                 /* the open_out want.samples */
+        audio_apply_routing();                           /* live reopen -> new latency */
+        ui_toast("BUFFER %d samples (%d ms)", g_set.out_buffer, (int)((double)g_set.out_buffer * 1000 / (g_eng.rate > 0 ? g_eng.rate : 44100)));
+        return;
+    }
+    if (i == audio_lowlatency_row()) { g_set.low_latency = !g_set.low_latency; audio_apply_routing(); return; }
     if (i && g_set.out_mode==OUT_DECK_QUAD) {
         if (i==1) { cycle_device(g_set.quad_dev,sizeof g_set.quad_dev,dir); audio_apply_routing(); }
         else {

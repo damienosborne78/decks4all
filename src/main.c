@@ -2994,7 +2994,7 @@ int main(int argc, char **argv) {
                             int i=(y-56)/audio_row_height();
                             if (y>=56 && i<audio_row_count()) {
                                 g_ui.sub_sel=i;
-                                if (i==11 && down) { audio_buffer_press(x, 90, SCREEN_W-20); }  /* grab the buffer slider */
+                                if (i==audio_buffer_row() && down) { audio_buffer_press(x, 90, SCREEN_W-20); }  /* grab the buffer slider */
                                 else settings_press(x<SCREEN_W/2?B_LEFT:B_A);
                             }
                         } else if (sub>=5 && sub<=8) {

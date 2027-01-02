@@ -276,6 +276,47 @@ static double offbeat_ratio(const float *o, int n, double T) {
     return s[i] > 0 ? off / s[i] : 0;
 }
 
+static int cmp_f(const void *a, const void *b);
+static int cmp_d(const void *a, const void *b);
+
+/* Fraction of the beats at tempo T that carry a REAL low-band kick attack, i.e.
+ * a kick at least ~1/3 as loud as the loudest kick in the track.  A 4-on-the-floor
+ * grid reads ~1.0 (a full kick on every beat).  A half-time groove (hip-hop,
+ * reggae, downtempo, DnB -- kick on beats 1&3) reads ~0.5 at its folded tempo: the
+ * odd beats carry only weak sub-kick residue.  Used to gate the DOUBLING octave
+ * check: before doubling bb to 2*bb, the 2*bb grid must actually be kick-dense
+ * (~1.0), otherwise the apparent "off-beat kick" is really a snare/clap bleeding
+ * into the 120 Hz band and 2*bb is a half-time misread, not a real fast track.
+ * A plain "onset > 0" test counts hat lpf-ring / snare bleed as beats (reads ~1.0
+ * on every grid), so each beat must clear a fraction of the loudest kick; a MAX
+ * reference (not median -- a 50/50 kick/empty split drags the median to residue
+ * level) keeps sparse grids sparse.  Returns 1 when too few beats to judge. */
+static double beat_density(const float *ol, int n, double T, double *phase_out) {
+    double P = 60 * ENV_RATE / T, ph = 0;
+    fold_score(ol, n, P, 100, &ph);
+    if (phase_out) *phase_out = ph;
+    int W = (int)(P * 0.18), nb = (int)(n / P);
+    if (nb < 8) return 1;
+    double *pk = malloc(nb * sizeof(double));
+    for (int k = 0; k < nb; k++) {
+        long c = (long)lround(ph + k * P);
+        double peak = 0;
+        for (long i = c - W; i <= c + W; i++)
+            if (i >= 0 && i < n && ol[i] > peak) peak = ol[i];
+        pk[k] = peak;
+    }
+    double ref = 0; for (int k = 0; k < nb; k++) if (pk[k] > ref) ref = pk[k];
+    int beat = 0, hit = 0;
+    for (int k = 0; k < nb; k++) {
+        long c = (long)lround(ph + k * P);
+        if (c - W < 0 || c + W >= n) continue;
+        beat++;
+        if (ref > 0 && pk[k] >= ref * 0.30) hit++;
+    }
+    free(pk);
+    return beat > 0 ? (double)hit / beat : 1;
+}
+
 _Atomic int g_bpm_lo;                                     /* 0 = AUTO */
 
 static double acf_at(const double *acf, int len, double L) {      /* linear interpolation */
@@ -684,6 +725,21 @@ int analyzer_finish(Analyzer *a, AnalysisResult *r) {
                    || (ra >= 0.75 && ga >= 1.35);
                 if (getenv("OD2_DEBUG_TEMPO")) fprintf(stderr, "  low zone: onsets off-beat %.2f, gain %.2f  S %.3f G %.3f\n", ra, ga, comb_S, comb_G);
             }
+            /* A track that is really at 2*bb is a 4-on-the-floor fast genre
+             * (hardcore / frenchcore / DnB kick on every beat).  Such a grid
+             * carries a real low-band kick on nearly every beat (~1.0).
+             * Halftime hip-hop / reggae / downtempo put the kick on beats
+             * 1&3, so at 2*bb their kick-grid is every-OTHER beat (~0.5):
+             * their off-beat "kick" is really a snare / clap bleeding into
+             * the 120 Hz band, which the off-beat-ratio test above misreads
+             * as a genuine 4-on-floor.  Require the doubled grid to actually
+             * be kick-dense, or the "double" is a half-time groove and we
+             * must keep bb.  (Gin & Juice / Ms. Jackson read ~95 and were
+             * wrongly doubled to ~190 without this.) */
+            double d2 = beat_density(ol, n, 2 * bb, NULL);
+            if (getenv("OD2_DEBUG_TEMPO"))
+                fprintf(stderr, "  doubled-kick density %.2f -> %s\n", d2, d2 > 0.85 ? "ok" : "keep (half-time)");
+            if (d2 < 0.85) dbl = 0;
             /* Above 200 BPM require an independently sharper kick fold,
              * unless the combined evidence is overwhelming. */
             if (2*bb > 200 && gk < 1.20 && !(comb_S >= 0.85 && comb_G >= 1.15)) dbl = 0;

@@ -1,5 +1,53 @@
 # Changelog
 
+## 1.6.46
+
+**Fix auto BPM reading half‑time hip‑hop one octave too fast (double).**
+
+Gin & Juice and Ms. Jackson (~95 BPM) were read as ~189–190 in
+`ALL IN THIS FOLDER (AUTO)`. Root cause: the 88–116 BPM octave check reads the
+snare/clap on beats 2&4 of the *half‑time kick on 1&3* as an "off‑beat kick" in
+the low onset band, so it doubled a correct ~95 pick up to ~190. The fix makes
+the check require the *doubled* grid to actually carry a kick on nearly every
+beat (`beat_density > 0.85`) before doubling. A real fast track (hardcore /
+frenchcore / DnB 4‑on‑floor) does; half‑time hip‑hop's kick on 1&3 leaves
+every‑other double‑beat empty, so it keeps the correct tempo.
+
+Validated against real tracks pulled from the device through the actual
+analyzer: Ms. Jackson 190 → 94.99, Gin & Juice 189 → 94.62; DnB "Blame You"
+(DnB, ~174) stays 174 and still doubles; Jump Around stays 107; Can I Kick It
+reads 96.6 (Tunebat: 97). Synthetic battery (kick / hip‑hop / hardstyle‑double
+/ offbeat) reads every test tempo in the correct octave.
+
+The `beat_density` measure from the earlier halving attempt is repurposed to
+its correct job: gating the *double*, not halving.
+
+## 1.6.44
+
+Broaden the sub‑88 halving gate threshold (`0.65 → 0.85`) so swung and
+syncopated slow tracks still halve correctly. **Superseded by the 1.6.46 revert
+of the whole halving approach — see 1.6.46.**
+
+## 1.6.43
+
+**Browse mode: "ALL IN THIS FOLDER (AUTO)" is now a real re‑analyse action.**
+Previously the folder option only re‑analysed with the old tempo engine; it now
+runs the current auto BPM detection over every track in the open folder, and
+each track's BPM / beat grid updates in place.
+
+## 1.6.42
+
+First attempt at fixing auto BPM reading slow tracks one octave high: halve the
+88–116 BPM band back to 44–58 when the kick grid is sparse. **This regressed
+real tracks (e.g. Can I Kick It 96.6 → 48). Reverted in 1.6.46 — the doubling
+direction was the real bug, not halving.** Do not re‑introduce octave halving
+from a kick‑density test; see 1.6.46.
+
+## 1.6.41
+
+**Fix SHIFT+NEURAL downbeat.** Re‑anchors the bar line exactly on the playhead
+when the downbeat is reset, so beat 1 aligns to where the user pressed it.
+
 ## 1.6.3
 
 - **Exact seeking** for every decoder (`decoder_seek`), the base for playing

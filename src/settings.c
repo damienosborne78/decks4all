@@ -17,7 +17,7 @@
 Settings g_set = { 0, 60, 600, 0, 0, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_HPF, FX_LPF } },
                    { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },   /* fx_en: every FX offered by default */
                    0, 0,
-                   OUT_STEREO, 0, 0, 80, 1, 0, 3, 0, "", "",   /* ..., hp_auto, sync ms, cue buffer ms, bpm_range */
+                   OUT_STEREO, 0, 0, 80, 1, 0, 3, 512, 1, 0, "", "",   /* ..., hp_auto, sync ms, cue buffer ms, output buffer, low-latency, bpm_range */
                    1, -14, AGM_TOP30, 3, 18, 0, TRIM_PER_TRACK, 1, -14, 2, 6, 0, -2, 0, 0,
                    1, STEM_FADE_SHORT, 0,   /* stems: load, mute fade, keep mutes */
                    1, 1, 1, 1,              /* layout: stem faders, EQ, hint lines, stem lanes */
@@ -25,6 +25,13 @@ Settings g_set = { 0, 60, 600, 0, 0, 16, 1, 0, 6, 0, { { FX_HPF, FX_LPF }, { FX_
                    BACKDROP_PILLS, 0, 0, 4, 0, 1 };                    /* FRUTIGER AERO background, client cue output */
 const char *STEM_FADE_NAMES[NSTEMFADE] = { "QUICK (15 ms)", "1/4 BEAT", "1/2 BEAT", "1 BEAT", "2 BEATS" };
 static char g_path[1100];
+
+/* Master output buffer steps: 64 .. 4096 samples, powers of two. Default 512
+ * (≈12 ms at 44.1 kHz). Lower = snappier FX/hot cues but more underruns on
+ * weak hardware; higher = rock-solid but laggy. Applied live so the AAudio
+ * driver honours spec.samples (see audio_apply_routing). */
+static const int BUF_V[] = { 64, 128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096 };
+#define NBUF ((int)(sizeof BUF_V / sizeof BUF_V[0]))
 
 /* Every former submenu is represented by rows in one of these tabs.  The
  * synthetic IDs keep the old setting IDs and persistence keys untouched. */
@@ -280,6 +287,15 @@ static void apply(int which) {
         if (which == SET_KEYLOCK) { engine_lock(); d->keylock = g_set.keylock_default; if (!d->keylock) d->key_shift=0; d->ws_active = 0; engine_unlock(); }
     }
     if (which == SET_ZOOM || which < 0) g_ui.zoom = (float)g_set.zoom_default;
+    /* Cold load: honour the saved master output buffer + low-latency mode.
+     * engine_open() opened with the env default (OD2_BLOCK); reopen with the
+     * user's buffer so the AAudio driver applies it. Skipped in offline mode. */
+    if (which < 0 && !g_eng.offline) {
+        g_eng.block = g_set.out_buffer;
+        audio_push_latency_hint();
+        if (g_eng.dev || g_set.out_mode != OUT_STEREO ||
+            g_set.out_dev[0] || g_set.cue_dev[0]) audio_apply_routing();
+    }
 }
 
 void settings_change(int i, int dir) {
@@ -406,6 +422,8 @@ void settings_load(const char *data_dir) {
             else if (!strcmp(k, "hp_auto_master")) g_set.hp_auto = v != 0;
             else if (!strcmp(k, "hp_sync_ms")) g_set.hp_sync = v < -150 ? -150 : v > 150 ? 150 : v;
             else if (!strcmp(k, "cue_buffer_ms")) g_set.cue_margin = v < 0 ? 0 : v > 50 ? 50 : v;
+            else if (!strcmp(k, "out_buffer")) { int j; for (j = 0; j < NBUF; j++) if (BUF_V[j] >= v) break; g_set.out_buffer = j >= NBUF ? BUF_V[NBUF-1] : BUF_V[j]; }
+            else if (!strcmp(k, "low_latency")) g_set.low_latency = v != 0;
             else if (!strcmp(k, "client_cue_output")) g_set.client_cue_output = !!v;
             else if (!strcmp(k, "autogain")) g_set.ag_on = v != 0;
             else if (!strcmp(k, "autogain_target")) g_set.ag_target = clampi(v, -23, -8);
@@ -480,6 +498,7 @@ void settings_save(void) {
     fprintf(f, "browser_columns = %d\nlist_sort = %d\nprepare_remove_played = %d\n", g_set.bcols, g_set.list_sort, g_set.prep_autoremove);
     fprintf(f, "out_mode = %d\nmaster_mono = %d\ncue_mix = %d\ncue_level = %d\nhp_auto_master = %d\nclient_cue_output = %d\n", g_set.out_mode, g_set.master_mono, g_set.cue_mix, g_set.cue_level, g_set.hp_auto, g_set.client_cue_output);
     fprintf(f, "# TWO DEVICES: hp_sync_ms > 0 delays the master, < 0 the headphones; cue_buffer_ms = spare headphone buffer\nhp_sync_ms = %d\ncue_buffer_ms = %d\n", g_set.hp_sync, g_set.cue_margin);
+    fprintf(f, "# master output buffer (AAudio honours it): whole-stream latency; low_latency = AAudio perf mode\nout_buffer = %d\nlow_latency = %d\n", g_set.out_buffer, g_set.low_latency);
     fprintf(f, "autogain = %d\nautogain_target = %d\nautogain_measure = %d\nautogain_max_boost = %d\n"
                "autogain_max_cut = %d\nautogain_wait_for_stop = %d\nmanual_gain_mode = %d\n",
             g_set.ag_on, g_set.ag_target, g_set.ag_mode, g_set.ag_boost, g_set.ag_cut, g_set.ag_live, g_set.ag_trim_mode);
@@ -575,6 +594,7 @@ static const char *AUD_NAMES[NAUDIO] = {
     "Output mode",    "Master output device", "Client cue output device", "Deck A cue",
     "Deck B cue", "Cue mix", "Cue level", "Master channel",
     "Monitor master when no cue is active", "Master–cue timing offset", "Library client cue output",
+    "Output buffer (latency)", "Low-latency output",
 };
 int audio_row_count(void) {
     return g_set.out_mode==OUT_DECK_QUAD?4:g_set.out_mode==OUT_DECK_TWO?3:NAUDIO;
@@ -596,6 +616,14 @@ static void dev_label(const char *name, char *b, size_t n) {
     while (*s >= '0' && *s <= '9') s++;
     if (s > name && *s == ' ') s++;
     snprintf(b, n, "%s", s > name ? s : name);
+}
+
+static int buffer_step(int cur, int dir) {
+    int best = 0;
+    for (int i = 0; i < NBUF; i++) if (BUF_V[i] <= cur) best = i;
+    int j = best + dir;
+    if (j < 0) j = 0; if (j >= NBUF) j = NBUF - 1;
+    return BUF_V[j];
 }
 
 void audio_row_value(int i, char *b, size_t n) {
@@ -622,6 +650,9 @@ void audio_row_value(int i, char *b, size_t n) {
             else if (!g_set.hp_sync) snprintf(b, n, "OFF");
             else snprintf(b, n, "DELAY %s %d ms", g_set.hp_sync > 0 ? "MASTER" : "HEADPHONES", abs(g_set.hp_sync)); break;
     case 10: snprintf(b, n, "%s", g_set.client_cue_output ? "SELECTED PHYSICAL OUTPUT" : "OFF"); break;
+    case 11: { int r = g_eng.rate > 0 ? g_eng.rate : 44100;
+               snprintf(b, n, "%d samples  (%d ms)", g_set.out_buffer, (int)((double)g_set.out_buffer * 1000 / r)); break; }
+    case 12: snprintf(b, n, "%s", g_set.low_latency ? "ON" : "OFF"); break;
     default: b[0] = 0;
     }
 }
@@ -637,7 +668,31 @@ static void cycle_device(char *cur, size_t sz, int dir) {
     snprintf(cur, sz, "%s", nm ? nm : "");
 }
 
+/* Set the master out buffer to a concrete sample count, snap to the nearest
+ * step, reopen the device live, and report. Used by the horizontal slider. */
+static void audio_set_buffer(int samples) {
+    int best = NBUF - 1;
+    for (int i = 0; i < NBUF; i++)
+        if (abs(BUF_V[i] - samples) < abs(BUF_V[best] - samples)) best = i;
+    int want = BUF_V[best];
+    if (want == g_set.out_buffer) return;          /* no change: skip the reopen */
+    g_set.out_buffer = want;
+    g_eng.block = g_set.out_buffer;
+    audio_apply_routing();                           /* live reopen -> new latency */
+    ui_toast("BUFFER %d samples (%d ms)", g_set.out_buffer,
+             (int)((double)g_set.out_buffer * 1000 / (g_eng.rate > 0 ? g_eng.rate : 44100)));
+}
+
+/* Push the low-latency preference into SDL before any device is (re)opened.
+ * The bundled AAudio driver reads this hint (od2_low_latency_audio) inside
+ * aaudio_OpenDevice to pick PERFORMANCE_MODE_LOW_LATENCY vs NONE. Must run
+ * before SDL_OpenAudioDevice. */
+void audio_push_latency_hint(void) {
+    SDL_SetHint("od2_low_latency_audio", g_set.low_latency ? "1" : "0");
+}
+
 void audio_apply_routing(void) {
+    audio_push_latency_hint();
     dvs_stop();
     /* A control-only WiFi host keeps its controllers while changing outputs.
      * The decoded sample rate stays fixed across device changes. */
@@ -681,8 +736,29 @@ void audio_row_change(int i, int dir) {
     case 8: g_set.hp_auto = !g_set.hp_auto; g_eng.hp_auto = g_set.hp_auto; break;
     case 9: if (g_set.out_mode == OUT_TWO) { g_set.hp_sync = clampi(g_set.hp_sync + dir * 2, -150, 150); engine_set_sync(g_set.hp_sync); } break;
     case 10: g_set.client_cue_output = !g_set.client_cue_output; audio_apply_routing(); break;
+    case 11: {
+        g_set.out_buffer = buffer_step(g_set.out_buffer, dir);
+        g_eng.block = g_set.out_buffer;                 /* the open_out want.samples */
+        audio_apply_routing();                           /* live reopen -> new latency */
+        ui_toast("BUFFER %d samples (%d ms)", g_set.out_buffer, (int)((double)g_set.out_buffer * 1000 / (g_eng.rate > 0 ? g_eng.rate : 44100)));
+        break;
+    }
+    case 12: g_set.low_latency = !g_set.low_latency; audio_apply_routing(); break;
     }
 }
+
+/* Horizontal slider for the master buffer (audio row 11): map a finger x in
+ * [x0,x1] across the sample range, snap, and reload live. Shared by the touch
+ * drag in main.c and drawn as a rail in ui.c. */
+static int audio_buffer_x = -1;   /* -1 = not interacting */
+int audio_buffer_active(void) { return audio_buffer_x >= 0; }
+void audio_buffer_press(int x, int x0, int x1) {
+    audio_buffer_x = x;
+    if (x1 <= x0) return;
+    int samples = BUF_V[0] + (BUF_V[NBUF-1] - BUF_V[0]) * (x - x0) / (x1 - x0);
+    audio_set_buffer(samples);
+}
+void audio_buffer_release(void) { audio_buffer_x = -1; }
 
 /* ---- stems submenu ----------------------------------------------------------------- */
 static const char *STEM_NAMES[NSTEMROWS] = { "Load stems when a track has them", "Stem mute fade", "Stem mutes on a new track" };

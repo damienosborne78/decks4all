@@ -2966,6 +2966,7 @@ int main(int argc, char **argv) {
                     int second=e.button.windowID==0xf0de || (secondary && e.button.windowID==SDL_GetWindowID(secondary));
                     ui_screen(second);
                     int x=e.button.x,y=e.button.y,down=e.type==SDL_MOUSEBUTTONDOWN;
+                    if (!down) audio_buffer_release();        /* end a buffer-slider drag */
                     if (!second && g_ui.settings && down) {
                         int sub=g_ui.sub;
                         int tab_cols = SCREEN_W >= 1100 ? settings_tab_count() : 7;
@@ -2991,7 +2992,11 @@ int main(int argc, char **argv) {
                             }
                         } else if (sub==2) {
                             int i=(y-56)/audio_row_height();
-                            if (y>=56 && i<audio_row_count()) { g_ui.sub_sel=i; settings_press(x<SCREEN_W/2?B_LEFT:B_A); }
+                            if (y>=56 && i<audio_row_count()) {
+                                g_ui.sub_sel=i;
+                                if (i==11 && down) { audio_buffer_press(x, 90, SCREEN_W-20); }  /* grab the buffer slider */
+                                else settings_press(x<SCREEN_W/2?B_LEFT:B_A);
+                            }
                         } else if (sub>=5 && sub<=8) {
                             int count=sub==5?NSTEMROWS:sub==6?NLAYOUTROWS:sub==7?LINK_ROWS:DVS_ROWS;
                             int i=(y-56)/settings_row_height(count);
@@ -3031,6 +3036,7 @@ int main(int argc, char **argv) {
                 }
                 break;
             case SDL_MOUSEMOTION:
+                if (audio_buffer_active()) audio_buffer_press(e.motion.x, 90, SCREEN_W-20);
                 if (g_touch && e.motion.windowID == SDL_GetWindowID(win) && (e.motion.state & SDL_BUTTON_LMASK))
                     player_drag(e.motion.x);
                 if (e.motion.which != SDL_TOUCH_MOUSEID && e.motion.windowID == SDL_GetWindowID(win) && g_ui.settings && !g_ui.sub)

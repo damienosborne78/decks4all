@@ -1,0 +1,79 @@
+--- a/src/audio/aaudio/SDL_aaudiofuncs.h
++++ b/src/audio/aaudio/SDL_aaudiofuncs.h
+@@ -31,7 +31,7 @@ SDL_PROC_UNUSED(void, AAudioStreamBuilder_setSamplesPerFrame, (AAudioStreamBuilder * builder, int32_t samplesPerFrame))
+ SDL_PROC(void, AAudioStreamBuilder_setFormat, (AAudioStreamBuilder * builder, aaudio_format_t format))
+ SDL_PROC_UNUSED(void, AAudioStreamBuilder_setSharingMode, (AAudioStreamBuilder * builder, aaudio_sharing_mode_t sharingMode))
+ SDL_PROC(void, AAudioStreamBuilder_setDirection, (AAudioStreamBuilder * builder, aaudio_direction_t direction))
+-SDL_PROC_UNUSED(void, AAudioStreamBuilder_setBufferCapacityInFrames, (AAudioStreamBuilder * builder, int32_t numFrames))
+-SDL_PROC_UNUSED(void, AAudioStreamBuilder_setPerformanceMode, (AAudioStreamBuilder * builder, aaudio_performance_mode_t mode))
++SDL_PROC(void, AAudioStreamBuilder_setBufferCapacityInFrames, (AAudioStreamBuilder * builder, int32_t numFrames))
++SDL_PROC(void, AAudioStreamBuilder_setPerformanceMode, (AAudioStreamBuilder * builder, aaudio_performance_mode_t mode))
+ SDL_PROC_UNUSED(void, AAudioStreamBuilder_setUsage, (AAudioStreamBuilder * builder, aaudio_usage_t usage))                                         /* API 28 */
+ SDL_PROC_UNUSED(void, AAudioStreamBuilder_setContentType, (AAudioStreamBuilder * builder, aaudio_content_type_t contentType))                      /* API 28 */
+ SDL_PROC_UNUSED(void, AAudioStreamBuilder_setInputPreset, (AAudioStreamBuilder * builder, aaudio_input_preset_t inputPreset))                      /* API 28 */
+@@ -44,7 +44,7 @@ SDL_PROC_UNUSED(void, AAudioStreamBuilder_setPrivacySensitive, (AAudioStreamBuilder * builder, bool privacySensitive))                            /* API 30 */
+ SDL_PROC_UNUSED(void, AAudioStreamBuilder_setDataCallback, (AAudioStreamBuilder * builder, AAudioStream_dataCallback callback, void *userData))
+-SDL_PROC_UNUSED(void, AAudioStreamBuilder_setFramesPerDataCallback, (AAudioStreamBuilder * builder, int32_t numFrames))
++SDL_PROC(void, AAudioStreamBuilder_setFramesPerDataCallback, (AAudioStreamBuilder * builder, int32_t numFrames))
+ SDL_PROC(void, AAudioStreamBuilder_setErrorCallback, (AAudioStreamBuilder * builder, AAudioStream_errorCallback callback, void *userData))
+ SDL_PROC(aaudio_result_t, AAudioStreamBuilder_openStream, (AAudioStreamBuilder * builder, AAudioStream **stream))
+ SDL_PROC(aaudio_result_t, AAudioStreamBuilder_delete, (AAudioStreamBuilder * builder))
+@@ -57,7 +57,7 @@ SDL_PROC(aaudio_result_t, AAudioStream_read, (AAudioStream * stream, void *buffer, int32_t numFrames, int64_t timeoutNanoseconds))
+ SDL_PROC(aaudio_result_t, AAudioStream_write, (AAudioStream * stream, const void *buffer, int32_t numFrames, int64_t timeoutNanoseconds))
+-SDL_PROC_UNUSED(aaudio_result_t, AAudioStream_setBufferSizeInFrames, (AAudioStream * stream, int32_t numFrames))
+-SDL_PROC_UNUSED(int32_t, AAudioStream_getBufferSizeInFrames, (AAudioStream * stream))
++SDL_PROC(aaudio_result_t, AAudioStream_setBufferSizeInFrames, (AAudioStream * stream, int32_t numFrames))
++SDL_PROC(int32_t, AAudioStream_getBufferSizeInFrames, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getFramesPerBurst, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getBufferCapacityInFrames, (AAudioStream * stream))
+ SDL_PROC_UNUSED(int32_t, AAudioStream_getFramesPerDataCallback, (AAudioStream * stream))
+
+--- a/src/audio/aaudio/SDL_aaudio.c	2027-01-02 13:29:34.430567749 +1100
++++ b/src/audio/aaudio/SDL_aaudio.c
+@@ -23,6 +23,7 @@
+ #ifdef SDL_AUDIO_DRIVER_AAUDIO
+ 
+ #include "SDL_audio.h"
++#include "SDL_hints.h"
+ #include "SDL_loadso.h"
+ #include "../SDL_audio_c.h"
+ #include "../../core/android/SDL_android.h"
+@@ -115,6 +116,29 @@
+         ctx.AAudioStreamBuilder_setFormat(ctx.builder, format);
+     }
+ 
++    /* ---- decks4all: honor the app-requested output buffer. ---------------
++     * Upstream stores SDL_AudioSpec.samples but never applies it to the AAudio
++     * stream, so Android silently uses its buffer-capacity default (~20-40 ms)
++     * no matter what a DJ app asks for -- the audible latency you feel when
++     * toggling heavy FX. Apply the requested block as the per-callback quantum,
++     * size the buffer capacity from it, and force the low-latency perf mode.
++     * The app can opt out of low-latency mode (some devices sound flat with it)
++     * by setting the hint to "0" first; default is ON (matches SDL's default). */
++    {
++        const int32_t req = (int32_t)this->spec.samples;
++        const int32_t cap = (req > 0) ? req * 2 : 1024;    /* capacity >= callback */
++        const char *ll;
++        int lowlat;
++        if (req > 0) {
++            ctx.AAudioStreamBuilder_setBufferCapacityInFrames(ctx.builder, cap);
++            ctx.AAudioStreamBuilder_setFramesPerDataCallback(ctx.builder, req);
++        }
++        ll = SDL_GetHint("od2_low_latency_audio");
++        lowlat = (!ll || SDL_strcasecmp(ll, "0") != 0);
++        ctx.AAudioStreamBuilder_setPerformanceMode(ctx.builder,
++            lowlat ? AAUDIO_PERFORMANCE_MODE_LOW_LATENCY : AAUDIO_PERFORMANCE_MODE_NONE);
++    }
++
+     ctx.AAudioStreamBuilder_setErrorCallback(ctx.builder, aaudio_errorCallback, private);
+ 
+     LOGI("AAudio Try to open %u hz %u bit chan %u %s samples %u",
+@@ -127,6 +151,8 @@
+         return SDL_SetError("%s : %s", __func__, ctx.AAudio_convertResultToText(res));
+     }
+ 
++    ctx.AAudioStream_setBufferSizeInFrames(private->stream, (int32_t)this->spec.samples);
++
+     this->spec.freq = ctx.AAudioStream_getSampleRate(private->stream);
+     this->spec.channels = ctx.AAudioStream_getChannelCount(private->stream);
+     {

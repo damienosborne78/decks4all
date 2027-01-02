@@ -3340,10 +3340,22 @@ static void draw_audio(void) {
         if (i==first || i==first+1) { col(DECKC[i-first]); fill(10, y + 10, 4, row_h - 23); }
         int ty = y + (row_h - 3 - 24) / 2;
         text(F_SEMI, 20, 22, ty, sel ? TEXT : DIM, audio_row_name(i));
-        audio_row_value(i, b, sizeof b);
-        float vx = SCREEN_W - 50;
-        text_fit(F_BOLD, 17, vx - text_w(F_BOLD, 17, b) < 300 ? 300 : vx - text_w(F_BOLD, 17, b), ty + 2, vx - 300, sel ? DECKC[0] : TEXT, b);
-        if (sel) { text(F_BOLD, 20, 278, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
+        if (i == 11) {
+            /* Master output buffer: a draggable horizontal rail spans the row. */
+            const int rx0 = 90, rx1 = SCREEN_W - 20, rw = rx1 - rx0;
+            float frac = (float)(g_set.out_buffer - 64) / (4096 - 64);
+            int bx = rx0 + (int)(frac * rw);
+            col(LINE); fill(rx0, y + row_h - 3 - 12, rw, 4);
+            col(DECKC[0]); fill(bx - 3, y + row_h - 3 - 17, 6, 14);
+            audio_row_value(i, b, sizeof b);
+            text_fit(F_BOLD, 17, rx0, (int)ty, rx1 - rx0 - 10, sel ? DECKC[0] : TEXT, b);
+            if (sel) { text(F_BOLD, 20, 24, ty, DIM, "<"); text(F_BOLD, 20, SCREEN_W - 10, ty, DIM, ">"); }
+        } else {
+            audio_row_value(i, b, sizeof b);
+            float vx = SCREEN_W - 50;
+            text_fit(F_BOLD, 17, vx - text_w(F_BOLD, 17, b) < 300 ? 300 : vx - text_w(F_BOLD, 17, b), ty + 2, vx - 300, sel ? DECKC[0] : TEXT, b);
+            if (sel) { text(F_BOLD, 20, 278, ty, DIM, "<"); text(F_BOLD, 20, vx + 14, ty, DIM, ">"); }
+        }
     }
     /* what is actually open, and what the mode means */
     int y = top + count * row_h + 8;

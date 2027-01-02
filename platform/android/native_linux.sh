@@ -7,6 +7,12 @@ export TMPDIR="$WORK/tmp"
 CM="build/android/cmake-3.30.5-linux-x86_64/bin/cmake"
 NDK="$WORK/android-ndk-r27d"
 SDL="$WORK/SDL2-2.32.10"
+# Idempotent: the shipped AAudio driver ignores SDL_AudioSpec.samples, so the
+# app's buffer/latency setting never reaches the stream (Android uses a fixed
+# ~20-40 ms default). Apply our buffer+perf-mode patch once before building.
+if [ -f "$SDL/src/audio/aaudio/SDL_aaudio.c" ] && ! grep -q "od2_low_latency_audio" "$SDL/src/audio/aaudio/SDL_aaudio.c"; then
+    ( cd "$SDL" && patch -p1 --ignore-whitespace < "$ROOT/platform/android/sdl-2.32.10-aaudio-buffer-latency.patch" )
+fi
 abi=${1:-arm64-v8a}
 dir="$WORK/native-$abi"
 "$CM" -S "$SDL" -B "$dir" -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \

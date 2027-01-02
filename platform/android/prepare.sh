@@ -16,6 +16,7 @@ fetch https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2
 # app's output picker can show e.g. "USB-Audio - Reloop Mixtour Pro" while the
 # numeric id stays the AAudio device selector. Applied to the pristine tree.
 ( cd SDL2-2.32.10 && patch -p1 --ignore-whitespace < "$ROOT/platform/android/sdl-2.32.10-aaudio-names.patch" )
+( cd SDL2-2.32.10 && patch -p1 --ignore-whitespace < "$ROOT/platform/android/sdl-2.32.10-aaudio-buffer-latency.patch" )
 base=https://dl.google.com/android/repository
 fetch "$base/android-ndk-r27d-darwin.zip" e69092f9d2bfa5d1199039980a14eb91c03cc971ab5c6968fc08a8e6b84e7bb7
 fetch "$base/build-tools_r35_macosx.zip" 530cdbd1ec315e1477624d7ed2f0f2962108d69f36eddba5894cef9ea2cedb48

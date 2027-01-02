@@ -26,7 +26,7 @@
 struct sockaddr_in;
 
 #ifndef OD2_VERSION
-#define OD2_VERSION "1.6.36"
+#define OD2_VERSION "1.6.37"
 #endif
 
 /* ---- fast math for the audio callback ----------------------------------
@@ -982,6 +982,8 @@ typedef struct {
     int hp_auto;                  /* headphones play the master while no deck cue is on */
     int hp_sync;                  /* TWO DEVICES, ms: > 0 delays the master, < 0 the headphones */
     int cue_margin;               /* ms of spare headphone buffer (TWO DEVICES) */
+    int out_buffer;               /* master output buffer, samples (AAudio honours it via the SDL patch; reset to 512) */
+    int low_latency;              /* AAudio PERFORMANCE_MODE_LOW_LATENCY: 1 on (default), 0 safe/normal */
     int bpm_range;                /* tempo analysis range: 0 AUTO, k = (50 + 10k) .. 2x that BPM */
     char out_dev[256], cue_dev[256];                    /* "" = system default */
     int ag_on;                    /* deck auto-gain */
@@ -1194,13 +1196,17 @@ void        gain_row_value(int i, char *buf, size_t n);
 void        gain_row_change(int i, int dir);
 void        gain_apply(void);
 /* audio routing submenu rows (settings.c) */
-#define NAUDIO 11
+#define NAUDIO 13
 int audio_row_count(void);
 int audio_row_height(void);
 const char *audio_row_name(int i);
 void        audio_row_value(int i, char *buf, size_t n);
 void        audio_row_change(int i, int dir);
 void        audio_apply_routing(void);
+void        audio_push_latency_hint(void);
+int         audio_buffer_active(void);
+void        audio_buffer_press(int x, int x0, int x1);
+void        audio_buffer_release(void);
 
 extern UiState g_ui;
 /* tempo analysis range (analysis.c): 0 = AUTO, else the lowest BPM of a one-octave range
